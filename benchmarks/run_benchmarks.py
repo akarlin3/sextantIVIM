@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic numerical accuracy and execution-time benchmark suite for sextant-core.
+"""Deterministic numerical accuracy and execution-time benchmark suite for sextant-ivim.
 
 Executes standardized benchmarks across two-step segmented IVIM fitting,
 simultaneous bounded Trust-Region Reflective NLLS fitting, boundary-railing
@@ -17,14 +17,14 @@ from pathlib import Path
 
 import numpy as np
 
-# Ensure local src/ is importable when executed directly from repo root or subrepo
+# Ensure local src/ is importable when executed directly from repo root
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parent
-for _cand in (_ROOT / "src", _ROOT, _ROOT / "Sextant" / "sextant-core" / "src", _ROOT / "Sextant" / "sextant-core"):
+for _cand in (_ROOT / "src", _ROOT):
     if _cand.exists() and str(_cand) not in sys.path:
         sys.path.insert(0, str(_cand))
 
-from sextant_core import (
+from sextant_ivim import (
     GLOBAL_SEED,
     bootstrap_fraction,
     compute_crlb,

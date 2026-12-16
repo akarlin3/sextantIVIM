@@ -1,4 +1,4 @@
-"""Procrustes model-misspecification sensitivity & conditional coverage aliasing probe.
+"""Model-misspecification sensitivity & conditional coverage aliasing probe.
 
 Implements ``probe_d_misspecification_aliasing`` quantifying how fitting a
 canonical bi-exponential IVIM model + global split-conformal intervals to
@@ -7,7 +7,7 @@ marginal :math:`1 - \\alpha` coverage on the well-identified parenchymal
 diffusivity :math:`D` while inducing systematic conditional coverage aliasing
 across perfusion/dispersion strata.
 
-License: AGPL-3.0-or-later
+License: MIT
 """
 from __future__ import annotations
 
@@ -25,13 +25,13 @@ from .phantom import (
 )
 
 __all__ = [
-    "ProcrustesProbeReport",
+    "MisspecificationProbeReport",
     "probe_d_misspecification_aliasing",
 ]
 
 
 @dataclass(frozen=True)
-class ProcrustesProbeReport(Mapping[str, Any]):
+class MisspecificationProbeReport(Mapping[str, Any]):
     """Immutable report of global vs. conditional D coverage under bi-exponential misspecification."""
 
     family: str
@@ -181,7 +181,7 @@ def probe_d_misspecification_aliasing(
     n_cal: int = 240,
     n_test: int = 240,
     use_canonical_dro: bool = False,
-) -> ProcrustesProbeReport:
+) -> MisspecificationProbeReport:
     """Measure how bi-exponential misspecification preserves marginal D coverage while aliasing conditional D coverage."""
     snr_val = float(snr)
     if snr_val <= 0.0 or not np.isfinite(snr_val):
@@ -243,7 +243,7 @@ def probe_d_misspecification_aliasing(
     gap = abs(marg_m - nominal)
     amp = spread_m / max(spread_w, 1e-3)
 
-    return ProcrustesProbeReport(
+    return MisspecificationProbeReport(
         family=str(family),
         bvalues=tuple(float(x) for x in b),
         snr=snr_val,

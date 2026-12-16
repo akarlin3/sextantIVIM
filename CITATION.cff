@@ -1,15 +1,16 @@
 cff-version: 1.2.0
-title: "sextant-core: Quantitative IVIM-DWI Segmented Fitting, Boundary-Railing Diagnostics, and Synthetic Phantom Benchmarking"
-message: "If you use sextant-core in your research, please cite the software package and the associated manuscripts below."
+title: "sextant-ivim: Assumption-Free IVIM Boundary-Railing Diagnostics, 2D (b, TE) Relaxation-Compensated Fitting, and CRLB Identifiability Toolkit"
+message: "If you use sextant-ivim in your research, please cite the software package and the NMR in Biomedicine article below."
 type: software
 authors:
   - family-names: "Karlin"
     given-names: "Avery"
     email: "ak5232@columbia.edu"
+    orcid: "https://orcid.org/0000-0003-3848-6782"
     affiliation: "Columbia University, Department of Applied Physics and Applied Mathematics; University of Colorado Boulder, Department of Computer Science; Annealing Signet Institute"
 repository-code: "https://github.com/akarlin3/sextantIVIM"
 url: "https://github.com/akarlin3/sextantIVIM"
-license: AGPL-3.0-or-later
+license: MIT
 version: 1.2.0
 date-released: 2026-11-13
 keywords:
@@ -26,15 +27,19 @@ preferred-citation:
     - family-names: "Karlin"
       given-names: "Avery"
       email: "ak5232@columbia.edu"
+      orcid: "https://orcid.org/0000-0003-3848-6782"
       affiliation: "Columbia University, Department of Applied Physics and Applied Mathematics; University of Colorado Boulder, Department of Computer Science; Annealing Signet Institute"
-  title: "Boundary-railing of conventional NLLS fits as an assumption-free pseudo-diffusion identifiability diagnostic in IVIM MRI"
+  title: "Boundary-railing of conventional NLLS fits as an assumption-free pseudo-diffusion identifiability diagnostic in IVIM MRI: Quantifying bound-pinned pseudo-diffusion failure modes across open human-abdominal diffusion MRI cohorts"
   journal: "NMR in Biomedicine"
   year: 2026
+  doi: "10.1002/nbm.70467"
+  url: "https://doi.org/10.1002/nbm.70467"
 references:
   - type: article
     authors:
       - family-names: "Karlin"
         given-names: "Avery"
+        orcid: "https://orcid.org/0000-0003-3848-6782"
     title: "Distribution-Free Conformal Coverage for IVIM Parameter Maps, and the Identifiability Wall in the Pseudo-Diffusion Compartment"
     journal: "Magnetic Resonance in Medicine"
     year: 2026

@@ -7,9 +7,9 @@ import time
 
 import pytest
 
-import sextant_core
-from sextant_core import AuditReport, run_audit
-from sextant_core.cli import main as cli_main
+import sextant_ivim
+from sextant_ivim import AuditReport, run_audit
+from sextant_ivim.cli import main as cli_main
 
 REQUIRED_SCHEMA_KEYS = {
     "package",
@@ -47,7 +47,7 @@ def test_run_audit_contract_schema_immutability_and_determinism():
     assert set(parsed.keys()) == REQUIRED_SCHEMA_KEYS
 
     assert report_a.package == "sextant-ivim"
-    assert report_a.version == sextant_core.__version__
+    assert report_a.version == sextant_ivim.__version__
     assert report_a.suite == "Suite I: Clinical Quantitative-MRI Trust Spine"
     assert (
         report_a.stage_role
@@ -145,7 +145,7 @@ def test_cli_audit_and_demo_json_contracts(capsys: pytest.CaptureFixture[str]):
     # 1. Valid standardized AuditReport schema keys
     assert REQUIRED_SCHEMA_KEYS.issubset(demo_payload.keys())
     assert demo_payload["package"] == "sextant-ivim"
-    assert demo_payload["version"] == sextant_core.__version__
+    assert demo_payload["version"] == sextant_ivim.__version__
     assert demo_payload["suite"] == "Suite I: Clinical Quantitative-MRI Trust Spine"
     assert demo_payload["status"] == "PASS"
     assert demo_payload["verdict"].startswith("INTERIOR_IDENTIFIABLE")

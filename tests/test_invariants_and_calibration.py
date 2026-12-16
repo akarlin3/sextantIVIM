@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 
 import sextant_core
-from sextant_core import (
+import sextant_ivim
+from sextant_ivim import (
     GLOBAL_SEED,
     BootCI,
     CalibrationSummary,
@@ -35,10 +36,14 @@ from sextant_core import (
 
 
 def test_package_version_and_py_typed_marker():
-    """Verify package version 1.2.0 and PEP 561 py.typed marker presence."""
+    """Verify package version 1.2.0, PEP 561 py.typed marker, and sextant_core shim."""
+    assert sextant_ivim.__version__ == "1.2.0"
     assert sextant_core.__version__ == "1.2.0"
-    pkg_dir = Path(os.path.dirname(sextant_core.__file__))
+    assert sextant_core.fit_ivim is fit_ivim
+    pkg_dir = Path(os.path.dirname(sextant_ivim.__file__))
     assert (pkg_dir / "py.typed").exists()
+    core_dir = Path(os.path.dirname(sextant_core.__file__))
+    assert (core_dir / "py.typed").exists()
 
 
 def test_conservation_laws_and_compartment_invariants():

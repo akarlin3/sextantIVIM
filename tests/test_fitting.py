@@ -1,10 +1,10 @@
-"""Automated pytest suite for sextant_core IVIM fitting and synthetic phantom recovery."""
+"""Automated pytest suite for sextant_ivim fitting and synthetic phantom recovery."""
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from sextant_core import (
+from sextant_ivim import (
     IVIMFitResult,
     SyntheticPhantom,
     classify_railing,
@@ -127,3 +127,13 @@ def test_classify_railing_flags_bound_hits():
     assert list(rail["lower_mask"]) == [True, False, False]
     assert list(rail["upper_mask"]) == [False, False, True]
     assert list(rail["railed_mask"]) == [True, False, True]
+
+
+def test_keyword_aliases_on_fit_ivim_and_classify_railing():
+    """Verify ergonomic keyword aliases b_values/signals and bounds work cleanly."""
+    ph = generate_synthetic_phantom(D=0.001, D_star=0.02, f=0.15, snr=None)
+    res = fit_ivim(b_values=ph.bvals, signals=ph.signal, method="nlls")
+    assert np.isclose(res.D, 0.001, rtol=0.05)
+    rail = classify_railing(np.array([0.003, 0.02, 0.15]), bounds=(0.003, 0.15))
+    assert list(rail["railed_mask"]) == [True, False, True]
+

@@ -12,12 +12,15 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     except ModuleNotFoundError:
         tomllib = None  # type: ignore[assignment]
 
-import nibabel as nib
+try:
+    import nibabel as nib
+except ImportError:  # pragma: no cover - optional nifti extra
+    nib = None
 import numpy as np
 import pytest
 
-import sextant_core
-from sextant_core import (
+import sextant_ivim
+from sextant_ivim import (
     GLOBAL_SEED,
     NiftiVolume,
     RailingComparisonResult,
@@ -39,9 +42,9 @@ from sextant_core import (
     write_nifti,
     write_te_values,
 )
-from sextant_core.cli import main as cli_main
-import sextant_core.fitting as fitting_mod
-import sextant_core.t2_ivim as t2_ivim_mod
+from sextant_ivim.cli import main as cli_main
+import sextant_ivim.fitting as fitting_mod
+import sextant_ivim.t2_ivim as t2_ivim_mod
 
 
 def _pcg64(seed: int = GLOBAL_SEED) -> np.random.Generator:
@@ -55,6 +58,7 @@ def test_pyproject_core_dependencies_are_numpy_scipy_light():
     if tomllib is not None:
         cfg = tomllib.loads(raw_toml)
         project = cfg["project"]
+        assert project["name"] == "sextant-ivim"
         assert project["version"] == "1.2.0"
         core_deps = [d.split(">=")[0].split("==")[0].strip() for d in project["dependencies"]]
         assert core_deps == ["numpy", "scipy"]
@@ -63,11 +67,12 @@ def test_pyproject_core_dependencies_are_numpy_scipy_light():
         assert any("matplotlib" in d for d in opt["vis"])
         assert any("nibabel" in d for d in opt["all"])
         assert any("matplotlib" in d for d in opt["all"])
-        assert project["scripts"]["sextant-ivim"] == "sextant_core.cli:main"
+        assert project["scripts"]["sextant-ivim"] == "sextant_ivim.cli:main"
     else:
+        assert 'name = "sextant-ivim"' in raw_toml
         assert 'version = "1.2.0"' in raw_toml
-        assert 'sextant-ivim = "sextant_core.cli:main"' in raw_toml
-        dist = importlib_metadata.distribution("sextant-core")
+        assert 'sextant-ivim = "sextant_ivim.cli:main"' in raw_toml
+        dist = importlib_metadata.distribution("sextant-ivim")
         reqs = [r for r in (dist.requires or []) if "extra ==" not in r]
         core_deps = [d.split(">=")[0].split("==")[0].strip() for d in reqs]
         assert core_deps == ["numpy", "scipy"]
@@ -252,20 +257,21 @@ def test_pure_numpy_nifti_roundtrip_and_nibabel_cross_compat(
     assert np.allclose(vol_np.data, arr, rtol=1e-6, atol=1e-6)
     assert np.allclose(vol_np.affine, affine, rtol=1e-5, atol=1e-5)
 
-    nib_img = nib.load(str(p_np))
-    assert np.allclose(np.asarray(nib_img.dataobj), arr, rtol=1e-6, atol=1e-6)
-    assert np.allclose(nib_img.affine, affine, rtol=1e-5, atol=1e-5)
+    if nib is not None:
+        nib_img = nib.load(str(p_np))
+        assert np.allclose(np.asarray(nib_img.dataobj), arr, rtol=1e-6, atol=1e-6)
+        assert np.allclose(nib_img.affine, affine, rtol=1e-5, atol=1e-5)
 
-    # 2. nibabel write -> Pure-NumPy read
-    p_nib = tmp_path / f"nib_written_{np.dtype(dt).name}{ext}"
-    out_nib = nib.Nifti1Image(arr, affine)
-    out_nib.header.set_data_dtype(dt)
-    nib.save(out_nib, str(p_nib))
+        # 2. nibabel write -> Pure-NumPy read
+        p_nib = tmp_path / f"nib_written_{np.dtype(dt).name}{ext}"
+        out_nib = nib.Nifti1Image(arr, affine)
+        out_nib.header.set_data_dtype(dt)
+        nib.save(out_nib, str(p_nib))
 
-    vol_from_nib = read_nifti(p_nib, use_nibabel=False)
-    assert vol_from_nib.header["backend"] == "numpy"
-    assert np.allclose(vol_from_nib.data, arr, rtol=1e-6, atol=1e-6)
-    assert np.allclose(vol_from_nib.affine, affine, rtol=1e-5, atol=1e-5)
+        vol_from_nib = read_nifti(p_nib, use_nibabel=False)
+        assert vol_from_nib.header["backend"] == "numpy"
+        assert np.allclose(vol_from_nib.data, arr, rtol=1e-6, atol=1e-6)
+        assert np.allclose(vol_from_nib.affine, affine, rtol=1e-5, atol=1e-5)
 
 
 def test_nifti_scaling_qform_and_fitting_fallback_without_nibabel(
@@ -289,15 +295,16 @@ def test_nifti_scaling_qform_and_fitting_fallback_without_nibabel(
     # qform-only NIfTI written by nibabel (sform_code=0, qform_code=1) -> read by pure-NumPy
     affine_q = np.diag([1.5, 2.0, 2.5, 1.0])
     affine_q[:3, 3] = [-10.0, 20.0, -5.0]
-    q_img = nib.Nifti1Image(np.ones((3, 3, 2), dtype=np.float32), affine_q)
-    q_img.header.set_sform(None, code=0)
-    q_img.header.set_qform(affine_q, code=1)
-    p_qonly = tmp_path / "qform_only.nii.gz"
-    nib.save(q_img, str(p_qonly))
-    vol_q = read_nifti(p_qonly, use_nibabel=False)
-    assert vol_q.header["sform_code"] == 0
-    assert vol_q.header["qform_code"] == 1
-    assert np.allclose(vol_q.affine, affine_q, atol=1e-5)
+    if nib is not None:
+        q_img = nib.Nifti1Image(np.ones((3, 3, 2), dtype=np.float32), affine_q)
+        q_img.header.set_sform(None, code=0)
+        q_img.header.set_qform(affine_q, code=1)
+        p_qonly = tmp_path / "qform_only.nii.gz"
+        nib.save(q_img, str(p_qonly))
+        vol_q = read_nifti(p_qonly, use_nibabel=False)
+        assert vol_q.header["sform_code"] == 0
+        assert vol_q.header["qform_code"] == 1
+        assert np.allclose(vol_q.affine, affine_q, atol=1e-5)
 
     # Verify fitting.py loads & exports NIfTI cleanly when nibabel is absent
     bvals = np.array([0.0, 20.0, 50.0, 150.0, 400.0, 800.0], dtype=np.float64)
@@ -386,7 +393,7 @@ def test_cli_demo_and_fit_volume_end_to_end(tmp_path: Path, capsys: pytest.Captu
     rc_json = cli_main(["demo", "--n-trials", "24", "--snr", "65.0", "--seed", "20260613", "--json"])
     assert rc_json == 0
     demo_out = json.loads(capsys.readouterr().out)
-    assert demo_out["version"] == sextant_core.__version__
+    assert demo_out["version"] == sextant_ivim.__version__
     assert demo_out["railing_rate_2d"] < demo_out["railing_rate_1d"]
 
     rc_txt = cli_main(["demo", "--n-trials", "16", "--seed", "20260613"])

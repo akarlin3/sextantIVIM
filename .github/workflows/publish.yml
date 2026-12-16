@@ -1,0 +1,64 @@
+name: Publish to PyPI
+
+on:
+  push:
+    tags:
+      - "v*"
+  release:
+    types: [published]
+
+jobs:
+  build:
+    name: Build & Validate Release Distribution
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Build and verify sdist & wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+          ls -lh dist/
+
+      - name: Smoke-test built wheel in isolated environment
+        run: |
+          python -m venv /tmp/wheel-smoke
+          /tmp/wheel-smoke/bin/pip install dist/*.whl
+          /tmp/wheel-smoke/bin/python -c "from sextant_ivim import fit_ivim, fit_t2_ivim, classify_railing, compute_crlb; print('Wheel import OK')"
+          /tmp/wheel-smoke/bin/sextant-ivim --version
+
+      - name: Upload built distributions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sextant-ivim-dist
+          path: dist/*
+
+  pypi-publish:
+    name: Publish to PyPI via OIDC Trusted Publishing
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Download built distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: sextant-ivim-dist
+          path: dist
+
+      - name: Publish package distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true

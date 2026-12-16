@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=61.0"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.18.0"]
+build-backend = "hatchling.build"
 
 [project]
-name = "sextant-core"
+name = "sextant-ivim"
 version = "1.2.0"
 description = "OSIPI-ready 1D and 2D (b, TE) relaxation-compensated IVIM-DWI fitting, boundary-railing diagnostics, multi-core NIfTI volume processing, calibration utilities, and synthetic phantoms."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "AGPL-3.0-or-later" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Avery Karlin", email = "ak5232@columbia.edu" }
 ]
@@ -26,7 +27,8 @@ keywords = [
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -35,16 +37,19 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "numpy>=1.23",
-    "scipy>=1.9",
+    "numpy>=1.23.0",
+    "scipy>=1.9.0",
 ]
 
 [project.scripts]
-sextant-ivim = "sextant_core.cli:main"
+sextant-ivim = "sextant_ivim.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/akarlin3/sextantIVIM"
 Repository = "https://github.com/akarlin3/sextantIVIM"
+Documentation = "https://akarlin3.github.io/IVIMBench/"
+"Interactive Demo" = "https://demo.averynik.org"
+Issues = "https://github.com/akarlin3/sextantIVIM/issues"
 
 [project.optional-dependencies]
 nifti = [
@@ -61,7 +66,7 @@ dev = [
     "pytest>=7.0",
     "ruff>=0.1.0",
     "build>=1.0",
-    "jupyter>=1.0",
+    "twine>=4.0.0",
     "nibabel>=5.0",
     "matplotlib>=3.6",
 ]
@@ -69,15 +74,32 @@ test = [
     "pytest>=7.0",
 ]
 
-[tool.setuptools.package-dir]
-"" = "src"
+[tool.hatch.build.targets.wheel]
+packages = ["src/sextant_ivim", "src/sextant_core"]
+artifacts = [
+    "src/sextant_ivim/py.typed",
+    "src/sextant_core/py.typed",
+]
 
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["sextant_core*"]
-
-[tool.setuptools.package-data]
-sextant_core = ["py.typed"]
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/README.md",
+    "/LICENSE",
+    "/CITATION.cff",
+    "/pyproject.toml",
+    "/audit-baseline.json",
+    "/audit-lock.json",
+]
+exclude = [
+    "/benchmarks",
+    "/docs",
+    "/site",
+    "/.github",
+    "**/__pycache__",
+    "**/*.pyc",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
