@@ -74,6 +74,9 @@ _DTYPE_TO_DT_CODE: dict[np.dtype[Any], tuple[int, int]] = {
     np.dtype("float64"): (64, 64),
     np.dtype("int8"): (256, 8),
     np.dtype("uint16"): (512, 16),
+    np.dtype("uint32"): (768, 32),
+    np.dtype("int64"): (1024, 64),
+    np.dtype("uint64"): (1280, 64),
 }
 
 
