@@ -474,6 +474,9 @@ def fit_segmented_voxel(
     log_s_int, d_raw = float(coeffs[0]), float(coeffs[1])
 
     d_hat = float(np.clip(d_raw, bounds_D[0], bounds_D[1]))
+    if d_hat != d_raw:
+        log_s_int = float(np.mean(log_y_high + b_high * d_hat))
+    log_s_int = float(np.clip(log_s_int, -50.0, 50.0))
     s_int = float(np.exp(log_s_int))
     exp_bmin_d = float(np.exp(-b_min * d_hat))
     if b_min <= 1e-12:

@@ -74,6 +74,9 @@ _DTYPE_TO_DT_CODE: dict[np.dtype[Any], tuple[int, int]] = {
     np.dtype("float64"): (64, 64),
     np.dtype("int8"): (256, 8),
     np.dtype("uint16"): (512, 16),
+    np.dtype("uint32"): (768, 32),
+    np.dtype("int64"): (1024, 64),
+    np.dtype("uint64"): (1280, 64),
 }
 
 
@@ -628,7 +631,7 @@ def write_nifti(
     ):
         out_path.parent.mkdir(parents=True, exist_ok=True)
         cast_arr = np.asarray(arr, dtype=out_dtype)
-        img = nib.Nifti1Image(cast_arr, aff)
+        img = nib.Nifti1Image(cast_arr, aff, dtype=out_dtype)
         img.header.set_data_dtype(out_dtype)
         img.header.set_sform(aff, code=1)
         img.header.set_qform(aff, code=1)
