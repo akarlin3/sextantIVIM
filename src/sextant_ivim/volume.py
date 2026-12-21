@@ -631,7 +631,7 @@ def write_nifti(
     ):
         out_path.parent.mkdir(parents=True, exist_ok=True)
         cast_arr = np.asarray(arr, dtype=out_dtype)
-        img = nib.Nifti1Image(cast_arr, aff)
+        img = nib.Nifti1Image(cast_arr, aff, dtype=out_dtype)
         img.header.set_data_dtype(out_dtype)
         img.header.set_sform(aff, code=1)
         img.header.set_qform(aff, code=1)
