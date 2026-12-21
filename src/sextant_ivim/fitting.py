@@ -497,14 +497,20 @@ def fit_segmented_voxel(
         )
         return d_hat, dstar_hat, f_hat
 
+    def _f_from_bmin(cp_val: float, sint_val: float, bm_val: float, ds_val: float) -> float:
+        if cp_val <= 0.0:
+            return 0.0
+        if sint_val <= 0.0:
+            return 1.0
+        return 1.0 / (1.0 + (sint_val / cp_val) * float(np.exp(-bm_val * ds_val)))
+
     # Non-zero b_min: S(b)/S(b_min) = s_int * exp(-b*D) + c_p * exp(-(b-b_min)*D*)
     # where c_p = 1 - s_int * exp(-b_min*D)
     c_p = float(np.clip(1.0 - s_int * exp_bmin_d, 0.0, 1.0))
     dstar_lo, dstar_hi = float(bounds_D_star[0]), float(bounds_D_star[1])
     effective_lo = max(dstar_lo, d_hat)
     if effective_lo >= dstar_hi:
-        alpha_0 = c_p * float(np.exp(b_min * dstar_hi))
-        f_raw = alpha_0 / max(alpha_0 + s_int, 1e-12)
+        f_raw = _f_from_bmin(c_p, s_int, b_min, dstar_hi)
         return d_hat, dstar_hi, float(np.clip(f_raw, bounds_f[0], bounds_f[1]))
 
     margin = min(1e-5, 0.25 * (dstar_hi - effective_lo))
@@ -519,8 +525,7 @@ def fit_segmented_voxel(
         lo=effective_lo,
         hi=dstar_hi,
     )
-    alpha_0 = c_p * float(np.exp(b_min * dstar_hat))
-    f_raw = alpha_0 / max(alpha_0 + s_int, 1e-12)
+    f_raw = _f_from_bmin(c_p, s_int, b_min, dstar_hat)
     f_hat = float(np.clip(f_raw, bounds_f[0], bounds_f[1]))
     return d_hat, dstar_hat, f_hat
 
@@ -594,7 +599,8 @@ def fit_nlls_voxel(
 
     lo = np.array([bounds_D[0], bounds_D_star[0], bounds_f[0]], dtype=np.float64)
     hi = np.array([bounds_D[1], bounds_D_star[1], bounds_f[1]], dtype=np.float64)
-    x0 = np.clip([d0, ds0, f0], lo + 1e-7, hi - 1e-7)
+    eps3 = np.minimum(1e-7, 0.25 * (hi - lo))
+    x0 = np.clip([d0, ds0, f0], lo + eps3, hi - eps3)
 
     if b_min <= 1e-12:
         est = _bounded_lm_3d(bvals=b, y=y, x0=x0, lo=lo, hi=hi, s0=1.0)
@@ -606,7 +612,8 @@ def fit_nlls_voxel(
     s0_init = float(np.clip(1.0 / max(denom0, 1e-6), 0.5, 50.0))
     lb4 = np.array([lo[0], lo[1], lo[2], 0.1], dtype=np.float64)
     ub4 = np.array([hi[0], hi[1], hi[2], 1e4], dtype=np.float64)
-    p0_4 = np.clip([x0[0], x0[1], x0[2], s0_init], lb4 + 1e-7, ub4 - 1e-7)
+    eps4 = np.minimum(1e-7, 0.25 * (ub4 - lb4))
+    p0_4 = np.clip([x0[0], x0[1], x0[2], s0_init], lb4 + eps4, ub4 - eps4)
 
     def _resid(p: np.ndarray) -> np.ndarray:
         d_v, ds_v, f_v, s0_v = p
