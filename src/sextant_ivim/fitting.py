@@ -475,29 +475,53 @@ def fit_segmented_voxel(
 
     d_hat = float(np.clip(d_raw, bounds_D[0], bounds_D[1]))
     s_int = float(np.exp(log_s_int))
-    # Account for non-zero b_min when normalizing at b_min
-    f_raw = 1.0 - s_int * float(np.exp(-b_min * d_hat))
-    f_hat = float(np.clip(f_raw, bounds_f[0], bounds_f[1]))
+    exp_bmin_d = float(np.exp(-b_min * d_hat))
+    if b_min <= 1e-12:
+        f_raw = 1.0 - s_int
+        f_hat = float(np.clip(f_raw, bounds_f[0], bounds_f[1]))
+        dstar_lo, dstar_hi = float(bounds_D_star[0]), float(bounds_D_star[1])
+        effective_lo = max(dstar_lo, d_hat)
+        if effective_lo >= dstar_hi:
+            return d_hat, dstar_hi, f_hat
+        margin = min(1e-5, 0.25 * (dstar_hi - effective_lo))
+        dstar_init = float(np.clip(0.015, effective_lo + margin, dstar_hi - margin))
+        tail = (1.0 - f_hat) * np.exp(-b * d_hat)
+        dstar_hat = _bounded_lm_1d(
+            bvals=b,
+            y=y,
+            tail=tail,
+            f_hat=f_hat,
+            x0=dstar_init,
+            lo=effective_lo,
+            hi=dstar_hi,
+        )
+        return d_hat, dstar_hat, f_hat
 
-    # Step 2: 1D bounded NLLS fit for D* holding (d_hat, f_hat) fixed
+    # Non-zero b_min: S(b)/S(b_min) = s_int * exp(-b*D) + c_p * exp(-(b-b_min)*D*)
+    # where c_p = 1 - s_int * exp(-b_min*D)
+    c_p = float(np.clip(1.0 - s_int * exp_bmin_d, 0.0, 1.0))
     dstar_lo, dstar_hi = float(bounds_D_star[0]), float(bounds_D_star[1])
     effective_lo = max(dstar_lo, d_hat)
     if effective_lo >= dstar_hi:
-        return d_hat, dstar_hi, f_hat
+        alpha_0 = c_p * float(np.exp(b_min * dstar_hi))
+        f_raw = alpha_0 / max(alpha_0 + s_int, 1e-12)
+        return d_hat, dstar_hi, float(np.clip(f_raw, bounds_f[0], bounds_f[1]))
 
     margin = min(1e-5, 0.25 * (dstar_hi - effective_lo))
     dstar_init = float(np.clip(0.015, effective_lo + margin, dstar_hi - margin))
-    tail = (1.0 - f_hat) * np.exp(-b * d_hat)
-
+    tail = s_int * np.exp(-b * d_hat)
     dstar_hat = _bounded_lm_1d(
-        bvals=b,
+        bvals=b - b_min,
         y=y,
         tail=tail,
-        f_hat=f_hat,
+        f_hat=c_p,
         x0=dstar_init,
         lo=effective_lo,
         hi=dstar_hi,
     )
+    alpha_0 = c_p * float(np.exp(b_min * dstar_hat))
+    f_raw = alpha_0 / max(alpha_0 + s_int, 1e-12)
+    f_hat = float(np.clip(f_raw, bounds_f[0], bounds_f[1]))
     return d_hat, dstar_hat, f_hat
 
 
@@ -572,8 +596,31 @@ def fit_nlls_voxel(
     hi = np.array([bounds_D[1], bounds_D_star[1], bounds_f[1]], dtype=np.float64)
     x0 = np.clip([d0, ds0, f0], lo + 1e-7, hi - 1e-7)
 
-    est = _bounded_lm_3d(bvals=b, y=y, x0=x0, lo=lo, hi=hi, s0=1.0)
-    return float(est[0]), float(est[1]), float(est[2])
+    if b_min <= 1e-12:
+        est = _bounded_lm_3d(bvals=b, y=y, x0=x0, lo=lo, hi=hi, s0=1.0)
+        return float(est[0]), float(est[1]), float(est[2])
+
+    from scipy.optimize import least_squares
+
+    denom0 = float(x0[2] * np.exp(-b_min * x0[1]) + (1.0 - x0[2]) * np.exp(-b_min * x0[0]))
+    s0_init = float(np.clip(1.0 / max(denom0, 1e-6), 0.5, 50.0))
+    lb4 = np.array([lo[0], lo[1], lo[2], 0.1], dtype=np.float64)
+    ub4 = np.array([hi[0], hi[1], hi[2], 1e4], dtype=np.float64)
+    p0_4 = np.clip([x0[0], x0[1], x0[2], s0_init], lb4 + 1e-7, ub4 - 1e-7)
+
+    def _resid(p: np.ndarray) -> np.ndarray:
+        d_v, ds_v, f_v, s0_v = p
+        return s0_v * (f_v * np.exp(-b * ds_v) + (1.0 - f_v) * np.exp(-b * d_v)) - y
+
+    sol = least_squares(
+        _resid,
+        p0_4,
+        bounds=(lb4, ub4),
+        method="trf",
+        x_scale=np.array([1e-3, 1e-2, 0.2, max(s0_init, 1.0)], dtype=np.float64),
+        max_nfev=1500,
+    )
+    return float(sol.x[0]), float(sol.x[1]), float(sol.x[2])
 
 
 def classify_railing(
