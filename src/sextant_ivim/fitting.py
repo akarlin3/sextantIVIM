@@ -485,7 +485,8 @@ def fit_segmented_voxel(
     if effective_lo >= dstar_hi:
         return d_hat, dstar_hi, f_hat
 
-    dstar_init = float(np.clip(0.015, effective_lo + 1e-5, dstar_hi - 1e-5))
+    margin = min(1e-5, 0.25 * (dstar_hi - effective_lo))
+    dstar_init = float(np.clip(0.015, effective_lo + margin, dstar_hi - margin))
     tail = (1.0 - f_hat) * np.exp(-b * d_hat)
 
     dstar_hat = _bounded_lm_1d(
@@ -1009,7 +1010,11 @@ def compute_crlb(
     sigma = float(S0) / float(snr)
     jac = compute_jacobian(bvals, D=D, D_star=D_star, f=f, S0=S0)
     fim = (jac.T @ jac) / (sigma**2)
-    cov = np.linalg.inv(fim + float(reg) * np.eye(3, dtype=np.float64))
+    fim_reg = fim + float(reg) * np.eye(3, dtype=np.float64)
+    try:
+        cov = np.linalg.inv(fim_reg)
+    except np.linalg.LinAlgError:
+        cov = np.linalg.pinv(fim_reg)
     std = np.sqrt(np.maximum(np.diag(cov), 0.0))
     return {
         "std": std,

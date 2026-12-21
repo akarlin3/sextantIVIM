@@ -488,8 +488,8 @@ def generate_synthetic_phantom(
         raise ValueError(
             f"Unsupported noise_type {noise_type!r}; expected 'rician', 'gaussian', or 'none'."
         )
-    if snr is not None and not np.isinf(snr) and float(snr) <= 0:
-        raise ValueError(f"`snr` must be positive or None/inf; got {snr}.")
+    if snr is not None and (np.isnan(snr) or (not np.isposinf(snr) and float(snr) <= 0)):
+        raise ValueError(f"`snr` must be positive or None/+inf; got {snr}.")
 
     b = resolve_clinical_bvals(bvals, use_canonical_dro=use_canonical_dro)
     if b.ndim != 1 or b.size < 1:

@@ -206,8 +206,8 @@ def evaluate_calibration_aware_scheme(
         nex_opt = build_calibration_nex_weights(b)
     else:
         w_raw = np.asarray(nex_weights, dtype=np.float64)
-        if w_raw.shape != b.shape or np.any(w_raw <= 0.0):
-            raise ValueError("`nex_weights` must match `bvalues` shape and contain positive weights.")
+        if w_raw.shape != b.shape or not np.all(np.isfinite(w_raw)) or np.any(w_raw <= 0.0):
+            raise ValueError("`nex_weights` must match `bvalues` shape and contain positive finite weights.")
         nex_opt = w_raw * (float(b.size) / float(np.sum(w_raw)))
 
     seed_int = int(seed)

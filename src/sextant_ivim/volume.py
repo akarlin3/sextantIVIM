@@ -286,7 +286,11 @@ def _read_nifti_pure_numpy(path: Path, dtype: Any | None = None) -> NiftiVolume:
         dt_str, expected_bitpix = _DT_CODE_TO_DTYPE[datatype_code]
         disk_dtype = np.dtype(endian + dt_str)
 
-        offset_bytes = max(int(round(vox_offset)), _NIFTI1_HDR_SIZE)
+        offset_bytes = (
+            max(int(round(vox_offset)), _NIFTI1_HDR_SIZE)
+            if np.isfinite(vox_offset)
+            else _NIFTI1_HDR_SIZE
+        )
         skip = offset_bytes - _NIFTI1_HDR_SIZE
         if skip > 0:
             fh.read(skip)
@@ -508,7 +512,11 @@ def read_nifti(
             "datatype": int(hdr["datatype"]),
             "bitpix": int(hdr["bitpix"]),
             "pixdim": [float(x) for x in hdr["pixdim"]],
-            "vox_offset": int(hdr["vox_offset"]),
+            "vox_offset": (
+                int(hdr["vox_offset"])
+                if np.isfinite(float(hdr["vox_offset"]))
+                else _NIFTI1_HDR_SIZE
+            ),
             "scl_slope": 1.0 if slope is None else float(slope),
             "scl_inter": 0.0 if inter is None else float(inter),
             "qform_code": int(hdr["qform_code"]),

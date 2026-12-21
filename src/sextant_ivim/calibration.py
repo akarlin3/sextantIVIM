@@ -325,6 +325,8 @@ def bootstrap_fraction(
         raise ValueError(f"`n_boot` must be >= 1; got {n_boot}.")
     if not (0.0 < level < 1.0):
         raise ValueError(f"`level` must lie in (0, 1); got {level}.")
+    if chunk < 1:
+        raise ValueError(f"`chunk` must be >= 1; got {chunk}.")
 
     rng = make_rng(seed)
     point = float(x.mean())
