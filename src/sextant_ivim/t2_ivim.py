@@ -736,7 +736,7 @@ def fit_t2_ivim_voxel(
     out = best_x6.copy()
     out[5] = out[5] * y_scale
     rss_unscaled = best_rss_norm * (y_scale * y_scale)
-    return out, float(rss_unscaled), bool(best_ok or np.isfinite(rss_unscaled))
+    return out, float(rss_unscaled), bool(best_ok)
 
 
 def fit_t2_ivim(

@@ -477,3 +477,28 @@ def test_cli_demo_and_fit_volume_end_to_end(tmp_path: Path, capsys: pytest.Captu
     assert out_1d["summary"]["mode"] == "1d"
     assert (tmp_path / "maps_1d" / "D.nii.gz").exists()
     assert (tmp_path / "maps_1d" / "summary.json").exists()
+
+
+def test_fit_t2_ivim_unconverged_reports_success_false():
+    from sextant_ivim.t2_ivim import DEFAULT_T2_IVIM_BVALS, DEFAULT_T2_IVIM_TES
+
+    sig = t2_ivim_forward_model(
+        DEFAULT_T2_IVIM_BVALS,
+        DEFAULT_T2_IVIM_TES,
+        0.001,
+        0.025,
+        0.15,
+        45.0,
+        95.0,
+        grid=True,
+    )
+    res = fit_t2_ivim(
+        sig,
+        DEFAULT_T2_IVIM_BVALS,
+        DEFAULT_T2_IVIM_TES,
+        max_nfev=1,
+        n_starts=1,
+        grid=True,
+    )
+    assert res.success is False
+
