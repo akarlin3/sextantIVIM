@@ -172,3 +172,35 @@ def test_cli_audit_and_demo_json_contracts(capsys: pytest.CaptureFixture[str]):
         "crlb_2d_condition_number",
     ):
         assert legacy_key in demo_payload
+
+
+def test_partial_thresholds_merge_and_non_finite_gate_halts():
+    """Verify issue #15: partial thresholds merge onto defaults and non-finite metrics HALT."""
+    from sextant_ivim.audit import (
+        DEFAULT_AUDIT_THRESHOLDS,
+        _evaluate_gate,
+        build_audit_report_from_comparison,
+    )
+    from sextant_ivim.t2_ivim import compare_1d_vs_2d_railing
+
+    cmp_res = compare_1d_vs_2d_railing(n_trials=16, snr=65.0, seed=42)
+    report = build_audit_report_from_comparison(
+        cmp_res, thresholds={"max_railing_fraction_2d": 0.30}
+    )
+    assert report.thresholds["max_railing_fraction_2d"] == 0.30
+    for key, val in DEFAULT_AUDIT_THRESHOLDS.items():
+        if key != "max_railing_fraction_2d":
+            assert report.thresholds[key] == val
+
+    for bad_rail, bad_cv in (
+        (float("nan"), 0.1),
+        (0.1, float("nan")),
+        (float("inf"), 0.1),
+        (float("-inf"), 0.1),
+        (0.1, float("inf")),
+        (0.1, float("-inf")),
+    ):
+        status, verdict_code, verdict = _evaluate_gate(bad_rail, bad_cv, DEFAULT_AUDIT_THRESHOLDS)
+        assert status == "HALT"
+        assert verdict_code == "BOUNDARY_RAILED_WALL"
+        assert "non-finite" in verdict
