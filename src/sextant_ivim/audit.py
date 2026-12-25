@@ -119,6 +119,16 @@ def _evaluate_gate(
     max_cv_d = float(thresholds["max_median_crlb_cv_D"])
     halt_cv_d = float(thresholds.get("halt_median_crlb_cv_D", max(0.40, max_cv_d)))
 
+    if not (np.isfinite(railing_fraction_2d) and np.isfinite(median_crlb_cv_D)):
+        verdict_code = "BOUNDARY_RAILED_WALL"
+        verdict = (
+            f"BOUNDARY_RAILED_WALL: non-finite gate metric(s) "
+            f"(railing_fraction_2d={railing_fraction_2d!r}, "
+            f"median_crlb_cv_D={median_crlb_cv_D!r}); "
+            "halt uncalibrated point-estimate inference and escalate to Stage 2 conformal intervals."
+        )
+        return "HALT", verdict_code, verdict
+
     if railing_fraction_2d <= max_rail and median_crlb_cv_D <= max_cv_d:
         verdict_code = "INTERIOR_IDENTIFIABLE"
         verdict = (
@@ -307,11 +317,11 @@ def build_audit_report_from_comparison(
     thresholds: Mapping[str, ThresholdValue] | None = None,
 ) -> AuditReport:
     """Construct a standardized :class:`AuditReport` from a :class:`RailingComparisonResult`."""
-    thresh_dict: dict[str, ThresholdValue] = (
-        dict(DEFAULT_AUDIT_THRESHOLDS)
-        if thresholds is None
-        else {str(k): _coerce_threshold_scalar(str(k), v) for k, v in thresholds.items()}
-    )
+    thresh_dict: dict[str, ThresholdValue] = dict(DEFAULT_AUDIT_THRESHOLDS)
+    if thresholds is not None:
+        thresh_dict.update(
+            {str(k): _coerce_threshold_scalar(str(k), v) for k, v in thresholds.items()}
+        )
     rail_1d = float(cmp_res.railing_rate_1d)
     rail_2d = float(cmp_res.railing_rate_2d)
     cv_d_2d = float(cmp_res.crlb_2d["cv"]["D"])
