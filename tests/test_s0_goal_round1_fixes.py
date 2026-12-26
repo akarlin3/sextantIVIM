@@ -33,7 +33,9 @@ def test_sx_03_compute_crlb_singular_fim_no_crash() -> None:
     bvals = np.array([0.0, 50.0, 200.0, 800.0])
     res = compute_crlb(bvals, D=0.001, D_star=0.001, f=0.0, S0=1.0, snr=50.0, reg=0.0)
     assert res["cov"].shape == (3, 3)
-    assert np.all(np.isfinite(res["std"]))
+    assert np.isfinite(res["std"][0]) and res["std"][0] > 0.0
+    assert np.isinf(res["std"][1]) and np.isinf(res["std"][2])
+    assert np.isinf(res["cv_D_star"])
 
 
 def test_sx_05_phantom_snr_and_nex_weights_validation() -> None:
@@ -57,3 +59,40 @@ def test_sx_05_phantom_snr_and_nex_weights_validation() -> None:
             n_cal=10,
             n_test=10,
         )
+
+
+def test_sx_10_crlb_singular_and_domain_validation() -> None:
+    from sextant_ivim.t2_ivim import compute_t2_ivim_crlb
+
+    bvals = np.array([0.0, 20.0, 50.0, 100.0, 200.0, 400.0, 800.0])
+    te_vals = np.array([60.0, 80.0, 100.0])
+
+    res_f0 = compute_crlb(bvals, D=0.001, D_star=0.02, f=0.0, snr=50.0, reg=0.0)
+    assert np.isfinite(res_f0["std"][0]) and res_f0["std"][0] > 0.0
+    assert np.isinf(res_f0["std"][1])
+    assert np.isfinite(res_f0["std"][2]) and res_f0["std"][2] > 0.0
+
+    res_coll = compute_crlb(bvals, D=0.001, D_star=0.001, f=0.2, snr=50.0, reg=0.0)
+    assert np.all(np.isinf(res_coll["std"]))
+
+    res_2d_f0 = compute_t2_ivim_crlb(
+        bvals, te_vals, D=0.001, D_star=0.025, f=0.0, T2_p=42.0, T2_t=95.0, snr=50.0, reg=0.0
+    )
+    assert np.isinf(res_2d_f0["crlb_std"]["D_star"])
+    assert np.isinf(res_2d_f0["crlb_std"]["T2_p"])
+    assert np.isfinite(res_2d_f0["crlb_std"]["D"])
+    assert np.isfinite(res_2d_f0["crlb_std"]["f"])
+    assert np.isfinite(res_2d_f0["crlb_std"]["T2_t"])
+
+    for bad_s0 in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="S0"):
+            compute_crlb(bvals, D=0.001, D_star=0.02, f=0.15, S0=bad_s0, snr=50.0)
+        with pytest.raises(ValueError, match="S0"):
+            compute_t2_ivim_crlb(bvals, te_vals, S0=bad_s0, snr=50.0)
+
+    for bad_reg in (-1e-6, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="reg"):
+            compute_crlb(bvals, D=0.001, D_star=0.02, f=0.15, snr=50.0, reg=bad_reg)
+        with pytest.raises(ValueError, match="reg"):
+            compute_t2_ivim_crlb(bvals, te_vals, snr=50.0, reg=bad_reg)
+
