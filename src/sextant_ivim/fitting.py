@@ -461,10 +461,16 @@ def fit_segmented_voxel(
 
     # Step 1: High-b mono-exponential fit for D and f
     high_mask = b >= b_thresh
-    if int(np.sum(high_mask)) < 2:
-        sorted_idx = np.argsort(b)
-        high_mask = np.zeros_like(b, dtype=bool)
-        high_mask[sorted_idx[-2:]] = True
+    if int(np.sum(high_mask)) < 2 or float(np.ptp(b[high_mask])) <= 1e-6:
+        b_max = float(np.max(b))
+        lower_b = b[b < b_max - 1e-6]
+        if lower_b.size > 0:
+            b_second_max = float(np.max(lower_b))
+            high_mask = b >= b_second_max - 1e-6
+        elif b.size >= 2:
+            sorted_idx = np.argsort(b)
+            high_mask = np.zeros_like(b, dtype=bool)
+            high_mask[sorted_idx[-2:]] = True
 
     b_high = b[high_mask]
     log_y_high = np.log(y[high_mask])

@@ -53,3 +53,19 @@ def test_nifti_roundtrip_uint32_int64_uint64(tmp_path: Path, arr_dtype: type[np.
     write_nifti(arr, p_explicit, dtype=arr_dtype)
     vol_explicit = read_nifti(p_explicit)
     np.testing.assert_array_equal(vol_explicit.data, arr)
+
+
+def test_fit_segmented_voxel_multinex_single_high_b_fallback() -> None:
+    """Verify issue #4: multi-NEX repeated single high-b does not collapse f -> 0."""
+    from sextant_ivim.phantom import ivim_forward_model
+
+    for bvals in (
+        np.array([0.0, 10.0, 20.0, 50.0, 100.0, 400.0, 400.0], dtype=np.float64),
+        np.array([0.0, 10.0, 50.0, 100.0, 100.0, 400.0, 400.0], dtype=np.float64),
+    ):
+        sig = ivim_forward_model(bvals, D=0.001, D_star=0.02, f=0.25, S0=1.0)
+        d_hat, ds_hat, f_hat = fit_segmented_voxel(bvals, sig, b_thresh=200.0)
+        assert 0.0005 < d_hat < 0.0015
+        assert 0.15 < f_hat < 0.35
+        assert ds_hat > d_hat
+
