@@ -41,6 +41,7 @@ from .fitting import (
     DEFAULT_BOUNDS_D_STAR,
     DEFAULT_BOUNDS_F,
     DEFAULT_RAIL_TOL,
+    _invert_fim_crlb,
     classify_railing,
     compute_crlb,
     fit_ivim,
@@ -1128,6 +1129,13 @@ def compute_t2_ivim_crlb(
         - ``"sigma"``: effective noise standard deviation :math:`\\sigma`,
         - ``"param_names"``: tuple of parameter names.
     """
+    s0_val = float(S0)
+    if s0_val <= 0.0 or not np.isfinite(s0_val):
+        raise ValueError(f"`S0` must be a positive finite number; got {S0!r}.")
+    reg_val = float(reg)
+    if reg_val < 0.0 or not np.isfinite(reg_val):
+        raise ValueError(f"`reg` must be a non-negative finite number; got {reg!r}.")
+
     if sigma is not None:
         sigma_val = float(sigma)
         if sigma_val <= 0.0 or not np.isfinite(sigma_val):
@@ -1136,7 +1144,7 @@ def compute_t2_ivim_crlb(
         snr_val = 50.0 if snr is None else float(snr)
         if snr_val <= 0.0 or not np.isfinite(snr_val):
             raise ValueError(f"`snr` must be a positive finite number; got {snr!r}.")
-        sigma_val = float(S0) / snr_val
+        sigma_val = s0_val / snr_val
 
     jac = compute_t2_ivim_jacobian(
         bvalues=bvalues,
@@ -1146,21 +1154,13 @@ def compute_t2_ivim_crlb(
         f=f,
         T2_p=T2_p,
         T2_t=T2_t,
-        S0=S0,
+        S0=s0_val,
         include_s0=include_s0,
         grid=grid,
     )
-    n_p = jac.shape[1]
     fim = (jac.T @ jac) / (sigma_val * sigma_val)
     cond = float(np.linalg.cond(fim))
-
-    fim_reg = fim + float(reg) * np.eye(n_p, dtype=np.float64) if reg > 0.0 else fim
-    try:
-        cov = np.linalg.inv(fim_reg)
-    except np.linalg.LinAlgError:
-        cov = np.linalg.pinv(fim_reg)
-
-    std_arr = np.sqrt(np.maximum(np.diag(cov), 0.0))
+    cov, std_arr = _invert_fim_crlb(fim, reg_val)
     names = PARAM_NAMES_6 if include_s0 else PARAM_NAMES_5
     vals = (D, D_star, f, T2_p, T2_t, S0) if include_s0 else (D, D_star, f, T2_p, T2_t)
 

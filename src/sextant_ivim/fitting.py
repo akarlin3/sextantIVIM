@@ -1021,6 +1021,71 @@ def compute_jacobian(
     return np.column_stack([j_d, j_ds, j_f])
 
 
+def _invert_fim_crlb(fim: np.ndarray, reg: float) -> tuple[np.ndarray, np.ndarray]:
+    """Invert a symmetric PSD Fisher matrix, assigning ``np.inf`` to unidentifiable directions."""
+    reg_val = float(reg)
+    if reg_val < 0.0 or not np.isfinite(reg_val):
+        raise ValueError(f"`reg` must be a non-negative finite number; got {reg!r}.")
+    n_p = fim.shape[0]
+    fim_reg = (
+        fim + reg_val * np.eye(n_p, dtype=np.float64)
+        if reg_val > 0.0
+        else fim.astype(np.float64, copy=True)
+    )
+    fim_reg = 0.5 * (fim_reg + fim_reg.T)
+    diag = np.diag(fim_reg)
+    pos_mask = np.isfinite(diag) & (diag > 0.0)
+    cov = np.zeros((n_p, n_p), dtype=np.float64)
+    std = np.full(n_p, np.inf, dtype=np.float64)
+
+    if not np.any(pos_mask):
+        np.fill_diagonal(cov, np.inf)
+        return cov, std
+
+    idx = np.flatnonzero(pos_mask)
+    sub = fim_reg[np.ix_(idx, idx)]
+    d_sqrt = np.sqrt(np.diag(sub))
+    corr = (sub / d_sqrt[:, None]) / d_sqrt[None, :]
+    corr = 0.5 * (corr + corr.T)
+    eigvals, eigvecs = np.linalg.eigh(corr)
+    tol = 1e-12 * max(1.0, float(np.max(eigvals)))
+    ident_eigs = eigvals > tol
+
+    if np.all(ident_eigs):
+        inv_corr = (eigvecs / eigvals[None, :]) @ eigvecs.T
+        sub_cov = (inv_corr / d_sqrt[:, None]) / d_sqrt[None, :]
+        sub_cov = 0.5 * (sub_cov + sub_cov.T)
+        cov[np.ix_(idx, idx)] = sub_cov
+        std[idx] = np.sqrt(np.maximum(np.diag(sub_cov), 0.0))
+        zero_idx = np.flatnonzero(~pos_mask)
+        cov[zero_idx, zero_idx] = np.inf
+        return cov, std
+
+    null_vecs = eigvecs[:, ~ident_eigs]
+    null_load = np.sum(null_vecs * null_vecs, axis=1)
+    null_local = null_load > 1e-10
+    pos_eigs = np.flatnonzero(ident_eigs)
+    if pos_eigs.size > 0:
+        inv_corr = (eigvecs[:, pos_eigs] / eigvals[pos_eigs][None, :]) @ eigvecs[:, pos_eigs].T
+        sub_cov = (inv_corr / d_sqrt[:, None]) / d_sqrt[None, :]
+        sub_cov = 0.5 * (sub_cov + sub_cov.T)
+        cov[np.ix_(idx, idx)] = sub_cov
+    else:
+        sub_cov = np.full((idx.size, idx.size), np.inf, dtype=np.float64)
+
+    for local_i, global_i in enumerate(idx):
+        if null_local[local_i]:
+            cov[global_i, :] = 0.0
+            cov[:, global_i] = 0.0
+            cov[global_i, global_i] = np.inf
+            std[global_i] = np.inf
+        else:
+            std[global_i] = float(np.sqrt(max(float(sub_cov[local_i, local_i]), 0.0)))
+    zero_idx = np.flatnonzero(~pos_mask)
+    cov[zero_idx, zero_idx] = np.inf
+    return cov, std
+
+
 def compute_crlb(
     bvals: np.ndarray | Sequence[float],
     D: float,
@@ -1062,17 +1127,18 @@ def compute_crlb(
         - ``"fim"``: 3x3 Fisher Information Matrix,
         - ``"cv_D_star"``: CRLB coefficient of variation :math:`\\sigma_{D^*} / D^*`.
     """
-    if float(snr) <= 0 or not np.isfinite(snr):
+    s0_val = float(S0)
+    if s0_val <= 0.0 or not np.isfinite(s0_val):
+        raise ValueError(f"`S0` must be a positive finite number; got {S0!r}.")
+    if float(snr) <= 0.0 or not np.isfinite(snr):
         raise ValueError(f"`snr` must be a positive finite number; got {snr!r}.")
-    sigma = float(S0) / float(snr)
-    jac = compute_jacobian(bvals, D=D, D_star=D_star, f=f, S0=S0)
+    reg_val = float(reg)
+    if reg_val < 0.0 or not np.isfinite(reg_val):
+        raise ValueError(f"`reg` must be a non-negative finite number; got {reg!r}.")
+    sigma = s0_val / float(snr)
+    jac = compute_jacobian(bvals, D=D, D_star=D_star, f=f, S0=s0_val)
     fim = (jac.T @ jac) / (sigma**2)
-    fim_reg = fim + float(reg) * np.eye(3, dtype=np.float64)
-    try:
-        cov = np.linalg.inv(fim_reg)
-    except np.linalg.LinAlgError:
-        cov = np.linalg.pinv(fim_reg)
-    std = np.sqrt(np.maximum(np.diag(cov), 0.0))
+    cov, std = _invert_fim_crlb(fim, reg_val)
     return {
         "std": std,
         "cov": cov,
