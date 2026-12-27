@@ -502,3 +502,58 @@ def test_fit_t2_ivim_unconverged_reports_success_false():
     )
     assert res.success is False
 
+
+def test_fit_volume_zero_voxels_validation_and_square_5d_grid(tmp_path: Path) -> None:
+    """Verify issue #6: zero-voxel filtering, 2D span checks, square 5D grids, and n_acquisitions."""
+    bvals = np.array([0.0, 20.0, 50.0, 150.0, 400.0, 800.0], dtype=np.float64)
+    sig_ok = ivim_forward_model(bvals, D=0.001, D_star=0.025, f=0.15, S0=100.0)
+    dwi = np.zeros((2, 2, 1, bvals.size), dtype=np.float64)
+    dwi[0, 0, 0] = sig_ok
+    dwi[0, 1, 0] = sig_ok
+    mask = np.ones((2, 2, 1), dtype=np.uint8)
+
+    res_1d = fit_volume(dwi, bvals, mask=mask, mode="1d", method="segmented")
+    assert res_1d.n_voxels_fitted == 2
+    assert np.all(np.isfinite(res_1d.S0[0, :, 0]))
+    assert np.all(np.isnan(res_1d.S0[1, :, 0]))
+    assert np.all(np.isnan(res_1d.D[1, :, 0]))
+
+    # 2D mode rejects constant TE or constant b
+    with pytest.raises(ValueError, match="te_values"):
+        fit_volume(
+            np.ones((2, 2, 1, 8)),
+            np.linspace(0.0, 800.0, 8),
+            te_values=np.full(8, 70.0),
+            mode="2d",
+        )
+    with pytest.raises(ValueError, match="bvalues"):
+        fit_volume(
+            np.ones((2, 2, 1, 8)),
+            np.full(8, 100.0),
+            te_values=np.linspace(25.0, 95.0, 8),
+            mode="2d",
+        )
+
+    # Square 5D volume (2, 2, 1, 6, 6) with 6 b and 6 TE auto-detects cartesian grid
+    b6 = np.array([0.0, 20.0, 50.0, 150.0, 400.0, 800.0], dtype=np.float64)
+    te6 = np.array([25.0, 40.0, 55.0, 70.0, 85.0, 100.0], dtype=np.float64)
+    dwi_5d = np.zeros((2, 2, 1, 6, 6), dtype=np.float64)
+    grid_sig = t2_ivim_forward_model(b6, te6, 0.001, 0.025, 0.15, 45.0, 95.0, S0=120.0, grid=True)
+    dwi_5d[0, 0, 0] = grid_sig
+    dwi_5d[0, 1, 0] = grid_sig
+
+    res_5d = fit_volume(dwi_5d, b6, mask=mask, te_values=te6, mode="2d", max_nfev=100, n_starts=1)
+    assert res_5d.D.shape == (2, 2, 1)
+    assert res_5d.n_voxels_fitted == 2
+    assert np.all(np.isnan(res_5d.D[1, :, 0]))
+
+    # fit_volume_files reports N_b * N_te (36), not N_te (6)
+    dwi_5d_p = write_nifti(dwi_5d.astype(np.float32), tmp_path / "dwi5d.nii.gz", use_nibabel=False)
+    mask_p = write_nifti(mask, tmp_path / "mask5d.nii.gz", use_nibabel=False)
+    b_p = write_bvals(b6, tmp_path / "b6.bval")
+    te_p = write_te_values(te6, tmp_path / "te6.te")
+    out_5d = fit_volume_files(dwi_5d_p, b_p, tmp_path / "maps_5d", mask_path=mask_p, te_path=te_p, mode="2d", use_nibabel=False)
+    assert out_5d["summary"]["n_acquisitions"] == 36
+    assert out_5d["summary"]["n_voxels_fitted"] == 2
+
+

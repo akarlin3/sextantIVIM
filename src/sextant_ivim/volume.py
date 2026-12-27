@@ -833,7 +833,6 @@ def _fit_1d_chunk_worker(
     out = np.full((k, 4), np.nan, dtype=np.float64)
     for i in range(k):
         vox = sig_chunk[i]
-        out[i, 3] = float(np.mean(vox[min_b_mask]))
         if method == "segmented":
             d_v, ds_v, f_v = fit_segmented_voxel(
                 bvals=bvals,
@@ -855,6 +854,8 @@ def _fit_1d_chunk_worker(
         out[i, 0] = d_v
         out[i, 1] = ds_v
         out[i, 2] = f_v
+        if np.isfinite(d_v):
+            out[i, 3] = float(np.mean(vox[min_b_mask]))
     return out
 
 
@@ -1019,7 +1020,11 @@ def fit_volume(
                 raise ValueError(
                     f"`mask` shape {mask_arr.shape} must match spatial shape {spatial_shape}."
                 )
-            flat_active = (mask_arr.reshape(n_vox) > 0) & np.all(np.isfinite(flat_sig), axis=1)
+            flat_active = (
+                (mask_arr.reshape(n_vox) > 0)
+                & np.all(np.isfinite(flat_sig), axis=1)
+                & (np.max(flat_sig, axis=1) > 0.0)
+            )
         else:
             flat_active = np.all(np.isfinite(flat_sig), axis=1) & (np.max(flat_sig, axis=1) > 0.0)
 
@@ -1069,15 +1074,34 @@ def fit_volume(
             method=method,
             bounds=bounds_1d,
             affine=vol_affine,
-            n_voxels_fitted=int(active_idx.size),
+            n_voxels_fitted=int(np.sum(np.isfinite(d_map))),
         )
 
     # 2D (b, TE) volumetric fitting
     assert te_values is not None
-    b_flat, te_flat, acq_shape, is_grid = _resolve_schedule(bvalues, te_values, grid=grid)
+    b_in = np.asarray(bvalues, dtype=np.float64)
+    te_in = np.asarray(te_values, dtype=np.float64)
+    effective_grid = grid
+    if (
+        effective_grid is None
+        and b_in.ndim == 1
+        and te_in.ndim == 1
+        and b_in.size == te_in.size
+        and dwi_arr.ndim >= 3
+        and dwi_arr.shape[-2:] == (b_in.size, te_in.size)
+        and (b_in.size * te_in.size) >= 6
+        and (b_in.size < 6 or dwi_arr.ndim >= 5)
+    ):
+        effective_grid = True
+
+    b_flat, te_flat, acq_shape, is_grid = _resolve_schedule(bvalues, te_values, grid=effective_grid)
     m_pts = int(b_flat.size)
     if m_pts < 6:
         raise ValueError(f"2D T2-IVIM requires at least 6 (b, TE) points; got {m_pts}.")
+    if float(np.ptp(b_flat)) <= 0.0:
+        raise ValueError("`bvalues` must contain at least 2 distinct values.")
+    if float(np.ptp(te_flat)) <= 0.0:
+        raise ValueError("`te_values` must contain at least 2 distinct echo times for 2D T2-IVIM.")
 
     if is_grid and dwi_arr.ndim >= 3 and dwi_arr.shape[-2:] == acq_shape:
         spatial_shape = dwi_arr.shape[:-2]
@@ -1102,7 +1126,11 @@ def fit_volume(
             raise ValueError(
                 f"`mask` shape {mask_arr.shape} must match spatial shape {spatial_shape}."
             )
-        flat_active = (mask_arr.reshape(n_vox) > 0) & np.all(np.isfinite(flat_sig), axis=1)
+        flat_active = (
+            (mask_arr.reshape(n_vox) > 0)
+            & np.all(np.isfinite(flat_sig), axis=1)
+            & (np.max(flat_sig, axis=1) > 0.0)
+        )
     else:
         flat_active = np.all(np.isfinite(flat_sig), axis=1) & (np.max(flat_sig, axis=1) > 0.0)
 
@@ -1180,7 +1208,7 @@ def fit_volume(
         railed_params=railed_params,
         bounds=bounds_2d,
         affine=vol_affine,
-        n_voxels_fitted=int(active_idx.size),
+        n_voxels_fitted=int(np.sum(np.isfinite(d_map))),
     )
 
 
@@ -1283,7 +1311,7 @@ def fit_volume_files(
         "mode": res.mode,
         "method": res.method,
         "spatial_shape": list(res.D.shape),
-        "n_acquisitions": int(dwi_vol.data.shape[-1]),
+        "n_acquisitions": int(dwi_vol.data.size // max(res.D.size, 1)),
         "n_voxels_total": int(res.D.size),
         "n_voxels_fitted": int(res.n_voxels_fitted),
         "n_railed": n_railed,
