@@ -177,16 +177,24 @@ def empirical_coverage(
     dict of float to float
         Dictionary mapping each nominal confidence level to empirical coverage.
     """
-    est = np.asarray(estimates, dtype=np.float64)
-    tru = np.asarray(truth, dtype=np.float64)
-    sig = np.asarray(sigma, dtype=np.float64)
+    est, tru, sig = np.broadcast_arrays(
+        np.asarray(estimates, dtype=np.float64),
+        np.asarray(truth, dtype=np.float64),
+        np.asarray(sigma, dtype=np.float64),
+    )
     if est.size == 0:
         raise ValueError("`estimates` must be non-empty.")
-    if np.any(sig <= 0) or not np.all(np.isfinite(sig)):
+    valid = np.isfinite(est) & np.isfinite(tru)
+    if not np.any(valid):
+        raise ValueError("`estimates` and `truth` contain no finite pairs.")
+    est_v = est[valid]
+    tru_v = tru[valid]
+    sig_v = sig[valid]
+    if np.any(sig_v <= 0) or not np.all(np.isfinite(sig_v)):
         raise ValueError("`sigma` must contain strictly positive finite values.")
 
     lvls = DEFAULT_CALIBRATION_LEVELS if levels is None else np.asarray(levels, dtype=np.float64)
-    z_err = np.abs(est - tru) / sig
+    z_err = np.abs(est_v - tru_v) / sig_v
     return {
         float(lv): float(np.mean(z_err <= _z_for_level(float(lv))))
         for lv in lvls
@@ -277,15 +285,27 @@ def evaluate_calibration(
     CalibrationSummary
         Structured calibration summary.
     """
-    est = np.asarray(estimates, dtype=np.float64)
-    cov = empirical_coverage(est, truth, sigma, levels=levels)
+    est, tru, sig = np.broadcast_arrays(
+        np.asarray(estimates, dtype=np.float64),
+        np.asarray(truth, dtype=np.float64),
+        np.asarray(sigma, dtype=np.float64),
+    )
+    if est.size == 0:
+        raise ValueError("`estimates` must be non-empty.")
+    valid = np.isfinite(est) & np.isfinite(tru)
+    if not np.any(valid):
+        raise ValueError("`estimates` and `truth` contain no finite pairs.")
+    est_v = est[valid]
+    tru_v = tru[valid]
+    sig_v = sig[valid]
+    cov = empirical_coverage(est_v, tru_v, sig_v, levels=levels)
     ece_val = expected_calibration_error(cov)
-    sharp_val = relative_sharpness(sigma, truth, level=sharpness_level)
+    sharp_val = relative_sharpness(sig_v, tru_v, level=sharpness_level)
     return CalibrationSummary(
         coverage_by_level=cov,
         ece=ece_val,
         sharpness_rel=sharp_val,
-        n_samples=int(est.size),
+        n_samples=int(est_v.size),
     )
 
 

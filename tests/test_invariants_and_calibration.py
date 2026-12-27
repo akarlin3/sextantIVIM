@@ -212,3 +212,28 @@ def test_calibration_utilities_and_bootstrap_determinism():
     rail_dict = classify_railing(np.where(railed, 0.15, 0.02))
     ctx = summarize_df_context(d_arr, f_arr, rail_dict["railed_mask"])  # type: ignore[arg-type]
     assert set(ctx.keys()) == {"all", "railed", "interior"}
+
+
+def test_calibration_excludes_masked_nan_voxels():
+    """Verify issue #5: non-finite masked voxels are excluded from coverage, sharpness, and n_samples."""
+    est = np.array([0.001, 0.001, np.nan, np.nan, np.nan, np.nan], dtype=np.float64)
+    tru = np.full(6, 0.001, dtype=np.float64)
+    sig = np.array([1e-4, 1e-4, np.nan, np.nan, np.nan, np.nan], dtype=np.float64)
+
+    cov = empirical_coverage(est, tru, sig)
+    assert cov[0.95] == 1.0
+
+    summary = evaluate_calibration(est, tru, sig)
+    assert summary.n_samples == 2
+    assert summary.coverage_by_level[0.95] == 1.0
+    assert np.isclose(
+        summary.sharpness_rel,
+        relative_sharpness(sig[:2], tru[:2], level=0.95),
+    )
+
+    with pytest.raises(ValueError, match="no finite pairs"):
+        empirical_coverage(np.full(4, np.nan), tru[:4], np.full(4, 1e-4))
+    with pytest.raises(ValueError, match="no finite pairs"):
+        evaluate_calibration(np.full(4, np.nan), tru[:4], np.full(4, 1e-4))
+    with pytest.raises(ValueError, match="strictly positive finite"):
+        empirical_coverage([0.001, 0.002], [0.001, 0.002], [1e-4, np.nan])
