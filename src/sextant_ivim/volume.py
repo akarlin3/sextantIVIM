@@ -31,8 +31,9 @@ import numpy as np
 from .fitting import (
     DEFAULT_B_THRESH,
     DEFAULT_RAIL_TOL,
+    _extrapolate_s0,
+    _fit_nlls_voxel_with_s0,
     classify_railing,
-    fit_nlls_voxel,
     fit_segmented_voxel,
 )
 from .t2_ivim import (
@@ -829,10 +830,12 @@ def _fit_1d_chunk_worker(
 ) -> np.ndarray:
     """Top-level picklable worker for 1D IVIM voxel chunks (returns shape ``(K, 4)``)."""
     sig_chunk, bvals, min_b_mask, method, b_thresh, bounds_D, bounds_D_star, bounds_f = args
+    b_min = float(np.min(bvals))
     k = sig_chunk.shape[0]
     out = np.full((k, 4), np.nan, dtype=np.float64)
     for i in range(k):
         vox = sig_chunk[i]
+        s_bmin = float(np.mean(vox[min_b_mask]))
         if method == "segmented":
             d_v, ds_v, f_v = fit_segmented_voxel(
                 bvals=bvals,
@@ -842,8 +845,9 @@ def _fit_1d_chunk_worker(
                 bounds_f=bounds_f,
                 bounds_D_star=bounds_D_star,
             )
+            s0_v = _extrapolate_s0(s_bmin, b_min, d_v, ds_v, f_v)
         else:
-            d_v, ds_v, f_v = fit_nlls_voxel(
+            d_v, ds_v, f_v, s0_v = _fit_nlls_voxel_with_s0(
                 bvals=bvals,
                 signal=vox,
                 bounds_D=bounds_D,
@@ -851,11 +855,13 @@ def _fit_1d_chunk_worker(
                 bounds_f=bounds_f,
                 b_thresh=b_thresh,
             )
+            if not np.isfinite(s0_v):
+                s0_v = s_bmin
         out[i, 0] = d_v
         out[i, 1] = ds_v
         out[i, 2] = f_v
         if np.isfinite(d_v):
-            out[i, 3] = float(np.mean(vox[min_b_mask]))
+            out[i, 3] = s0_v
     return out
 
 

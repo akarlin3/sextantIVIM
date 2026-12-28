@@ -137,3 +137,25 @@ def test_keyword_aliases_on_fit_ivim_and_classify_railing():
     rail = classify_railing(np.array([0.003, 0.02, 0.15]), bounds=(0.003, 0.15))
     assert list(rail["railed_mask"]) == [True, False, True]
 
+
+@pytest.mark.parametrize("method", ["nlls", "segmented"])
+def test_fit_ivim_and_volume_recover_s0_when_bmin_positive(method: str):
+    """Verify issue #3: S0 is extrapolated/fitted back to b=0 when b_min > 0."""
+    from sextant_ivim import fit_volume, ivim_forward_model
+
+    b = np.array([20.0, 50.0, 100.0, 200.0, 400.0, 600.0, 800.0], dtype=np.float64)
+    sig = ivim_forward_model(b, D=0.001, D_star=0.05, f=0.25, S0=1000.0)
+    assert sig[0] < 850.0
+
+    res_1d = fit_ivim(b, sig, method=method, b_thresh=200.0)
+    assert np.isclose(res_1d.S0, 1000.0, rtol=0.02)
+
+    sig_2d = np.tile(sig, (2, 2, 1))
+    res_2d = fit_ivim(b, sig_2d, method=method, b_thresh=200.0)
+    assert np.allclose(res_2d.S0, 1000.0, rtol=0.02)
+
+    vol_4d = np.tile(sig, (2, 2, 1, 1))
+    res_vol = fit_volume(vol_4d, b, mode="1d", method=method, b_thresh=200.0, n_jobs=1)
+    assert np.allclose(res_vol.S0, 1000.0, rtol=0.02)
+
+
