@@ -539,6 +539,91 @@ def fit_segmented_voxel(
     return d_hat, dstar_hat, f_hat
 
 
+def _extrapolate_s0(
+    s_bmin: float,
+    b_min: float,
+    d_hat: float,
+    ds_hat: float,
+    f_hat: float,
+) -> float:
+    """Extrapolate ``S0 = S(b=0)`` from ``S(b_min)`` when ``b_min > 0``."""
+    if b_min <= 1e-12 or not (
+        np.isfinite(s_bmin) and np.isfinite(d_hat) and np.isfinite(ds_hat) and np.isfinite(f_hat)
+    ):
+        return s_bmin
+    atten = float(f_hat * np.exp(-b_min * ds_hat) + (1.0 - f_hat) * np.exp(-b_min * d_hat))
+    return float(s_bmin / max(atten, 1e-12))
+
+
+def _fit_nlls_voxel_with_s0(
+    bvals: np.ndarray | Sequence[float],
+    signal: np.ndarray | Sequence[float],
+    bounds_D: tuple[float, float] = DEFAULT_BOUNDS_D,
+    bounds_D_star: tuple[float, float] = DEFAULT_BOUNDS_D_STAR,
+    bounds_f: tuple[float, float] = DEFAULT_BOUNDS_F,
+    b_thresh: float = DEFAULT_B_THRESH,
+) -> tuple[float, float, float, float]:
+    """Internal NLLS voxel fitter returning ``(D_hat, D_star_hat, f_hat, S0_hat)``."""
+    b = np.asarray(bvals, dtype=np.float64)
+    sig = np.asarray(signal, dtype=np.float64)
+    if b.ndim != 1 or sig.ndim != 1 or b.size != sig.size:
+        raise ValueError(
+            f"bvals and signal must be 1D arrays of equal length; "
+            f"got shapes {b.shape} and {sig.shape}."
+        )
+    if not np.all(np.isfinite(sig)) or np.all(sig <= 0):
+        return float("nan"), float("nan"), float("nan"), float("nan")
+
+    b_min = float(np.min(b))
+    min_mask = np.isclose(b, b_min, atol=1e-6)
+    s0_obs = float(np.mean(sig[min_mask]))
+    s0 = max(s0_obs, 1e-12)
+    y = sig / s0
+
+    d0, ds0, f0 = fit_segmented_voxel(
+        bvals=b,
+        signal=y,
+        b_thresh=b_thresh,
+        bounds_D=bounds_D,
+        bounds_f=bounds_f,
+        bounds_D_star=bounds_D_star,
+    )
+    if not (np.isfinite(d0) and np.isfinite(ds0) and np.isfinite(f0)):
+        d0, ds0, f0 = 1.2e-3, 0.02, 0.15
+
+    lo = np.array([bounds_D[0], bounds_D_star[0], bounds_f[0]], dtype=np.float64)
+    hi = np.array([bounds_D[1], bounds_D_star[1], bounds_f[1]], dtype=np.float64)
+    eps3 = np.minimum(1e-7, 0.25 * (hi - lo))
+    x0 = np.clip([d0, ds0, f0], lo + eps3, hi - eps3)
+
+    if b_min <= 1e-12:
+        est = _bounded_lm_3d(bvals=b, y=y, x0=x0, lo=lo, hi=hi, s0=1.0)
+        return float(est[0]), float(est[1]), float(est[2]), s0_obs
+
+    from scipy.optimize import least_squares
+
+    denom0 = float(x0[2] * np.exp(-b_min * x0[1]) + (1.0 - x0[2]) * np.exp(-b_min * x0[0]))
+    s0_init = float(np.clip(1.0 / max(denom0, 1e-6), 0.5, 50.0))
+    lb4 = np.array([lo[0], lo[1], lo[2], 0.1], dtype=np.float64)
+    ub4 = np.array([hi[0], hi[1], hi[2], 1e4], dtype=np.float64)
+    eps4 = np.minimum(1e-7, 0.25 * (ub4 - lb4))
+    p0_4 = np.clip([x0[0], x0[1], x0[2], s0_init], lb4 + eps4, ub4 - eps4)
+
+    def _resid(p: np.ndarray) -> np.ndarray:
+        d_v, ds_v, f_v, s0_v = p
+        return s0_v * (f_v * np.exp(-b * ds_v) + (1.0 - f_v) * np.exp(-b * d_v)) - y
+
+    sol = least_squares(
+        _resid,
+        p0_4,
+        bounds=(lb4, ub4),
+        method="trf",
+        x_scale=np.array([1e-3, 1e-2, 0.2, max(s0_init, 1.0)], dtype=np.float64),
+        max_nfev=1500,
+    )
+    return float(sol.x[0]), float(sol.x[1]), float(sol.x[2]), float(s0 * sol.x[3])
+
+
 def fit_nlls_voxel(
     bvals: np.ndarray | Sequence[float],
     signal: np.ndarray | Sequence[float],
@@ -580,63 +665,15 @@ def fit_nlls_voxel(
     f_hat : float
         Fitted perfusion fraction :math:`f` (dimensionless).
     """
-    b = np.asarray(bvals, dtype=np.float64)
-    sig = np.asarray(signal, dtype=np.float64)
-    if b.ndim != 1 or sig.ndim != 1 or b.size != sig.size:
-        raise ValueError(
-            f"bvals and signal must be 1D arrays of equal length; "
-            f"got shapes {b.shape} and {sig.shape}."
-        )
-    if not np.all(np.isfinite(sig)) or np.all(sig <= 0):
-        return float("nan"), float("nan"), float("nan")
-
-    b_min = float(np.min(b))
-    min_mask = np.isclose(b, b_min, atol=1e-6)
-    s0 = max(float(np.mean(sig[min_mask])), 1e-12)
-    y = sig / s0
-
-    d0, ds0, f0 = fit_segmented_voxel(
-        bvals=b,
-        signal=y,
-        b_thresh=b_thresh,
+    d_hat, ds_hat, f_hat, _ = _fit_nlls_voxel_with_s0(
+        bvals=bvals,
+        signal=signal,
         bounds_D=bounds_D,
-        bounds_f=bounds_f,
         bounds_D_star=bounds_D_star,
+        bounds_f=bounds_f,
+        b_thresh=b_thresh,
     )
-    if not (np.isfinite(d0) and np.isfinite(ds0) and np.isfinite(f0)):
-        d0, ds0, f0 = 1.2e-3, 0.02, 0.15
-
-    lo = np.array([bounds_D[0], bounds_D_star[0], bounds_f[0]], dtype=np.float64)
-    hi = np.array([bounds_D[1], bounds_D_star[1], bounds_f[1]], dtype=np.float64)
-    eps3 = np.minimum(1e-7, 0.25 * (hi - lo))
-    x0 = np.clip([d0, ds0, f0], lo + eps3, hi - eps3)
-
-    if b_min <= 1e-12:
-        est = _bounded_lm_3d(bvals=b, y=y, x0=x0, lo=lo, hi=hi, s0=1.0)
-        return float(est[0]), float(est[1]), float(est[2])
-
-    from scipy.optimize import least_squares
-
-    denom0 = float(x0[2] * np.exp(-b_min * x0[1]) + (1.0 - x0[2]) * np.exp(-b_min * x0[0]))
-    s0_init = float(np.clip(1.0 / max(denom0, 1e-6), 0.5, 50.0))
-    lb4 = np.array([lo[0], lo[1], lo[2], 0.1], dtype=np.float64)
-    ub4 = np.array([hi[0], hi[1], hi[2], 1e4], dtype=np.float64)
-    eps4 = np.minimum(1e-7, 0.25 * (ub4 - lb4))
-    p0_4 = np.clip([x0[0], x0[1], x0[2], s0_init], lb4 + eps4, ub4 - eps4)
-
-    def _resid(p: np.ndarray) -> np.ndarray:
-        d_v, ds_v, f_v, s0_v = p
-        return s0_v * (f_v * np.exp(-b * ds_v) + (1.0 - f_v) * np.exp(-b * d_v)) - y
-
-    sol = least_squares(
-        _resid,
-        p0_4,
-        bounds=(lb4, ub4),
-        method="trf",
-        x_scale=np.array([1e-3, 1e-2, 0.2, max(s0_init, 1.0)], dtype=np.float64),
-        max_nfev=1500,
-    )
-    return float(sol.x[0]), float(sol.x[1]), float(sol.x[2])
+    return d_hat, ds_hat, f_hat
 
 
 def classify_railing(
@@ -883,7 +920,7 @@ def fit_ivim(
 
     # 1D single-voxel input
     if sig_arr.ndim == 1:
-        s0_val = float(np.mean(sig_arr[min_b_mask]))
+        s_bmin = float(np.mean(sig_arr[min_b_mask]))
         if method == "segmented":
             d_val, ds_val, f_val = fit_segmented_voxel(
                 bvals=b,
@@ -893,8 +930,9 @@ def fit_ivim(
                 bounds_f=bounds_f,
                 bounds_D_star=bounds_D_star,
             )
+            s0_val = _extrapolate_s0(s_bmin, b_min, d_val, ds_val, f_val)
         else:
-            d_val, ds_val, f_val = fit_nlls_voxel(
+            d_val, ds_val, f_val, s0_val = _fit_nlls_voxel_with_s0(
                 bvals=b,
                 signal=sig_arr,
                 bounds_D=bounds_D,
@@ -902,6 +940,8 @@ def fit_ivim(
                 bounds_f=bounds_f,
                 b_thresh=b_thresh,
             )
+            if not np.isfinite(s0_val):
+                s0_val = s_bmin
         rail_info = classify_railing(ds_val, bounds_D_star=bounds_D_star, rel_tol=rail_tol)
         return IVIMFitResult(
             D=float(d_val),
@@ -940,9 +980,9 @@ def fit_ivim(
     active_indices = np.flatnonzero(flat_mask)
     for idx in active_indices:
         vox_sig = flat_sig[idx]
-        s0_flat[idx] = float(np.mean(vox_sig[min_b_mask]))
+        s_bmin = float(np.mean(vox_sig[min_b_mask]))
         if method == "segmented":
-            d_flat[idx], ds_flat[idx], f_flat[idx] = fit_segmented_voxel(
+            d_v, ds_v, f_v = fit_segmented_voxel(
                 bvals=b,
                 signal=vox_sig,
                 b_thresh=b_thresh,
@@ -950,8 +990,10 @@ def fit_ivim(
                 bounds_f=bounds_f,
                 bounds_D_star=bounds_D_star,
             )
+            d_flat[idx], ds_flat[idx], f_flat[idx] = d_v, ds_v, f_v
+            s0_flat[idx] = _extrapolate_s0(s_bmin, b_min, d_v, ds_v, f_v)
         else:
-            d_flat[idx], ds_flat[idx], f_flat[idx] = fit_nlls_voxel(
+            d_v, ds_v, f_v, s0_v = _fit_nlls_voxel_with_s0(
                 bvals=b,
                 signal=vox_sig,
                 bounds_D=bounds_D,
@@ -959,6 +1001,8 @@ def fit_ivim(
                 bounds_f=bounds_f,
                 b_thresh=b_thresh,
             )
+            d_flat[idx], ds_flat[idx], f_flat[idx] = d_v, ds_v, f_v
+            s0_flat[idx] = s0_v if np.isfinite(s0_v) else s_bmin
 
     d_map = d_flat.reshape(spatial_shape)
     ds_map = ds_flat.reshape(spatial_shape)
