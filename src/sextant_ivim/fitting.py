@@ -126,28 +126,69 @@ def _bounded_lm_3d(
 ) -> np.ndarray:
     """Bounded NLLS solver for simultaneous 3-parameter (D, D_star, f) IVIM fit."""
     if _scipy_least_squares is not None:
-        def residuals(p: np.ndarray) -> np.ndarray:
-            d, ds, f = p[0], p[1], p[2]
-            pred = s0 * (f * np.exp(-bvals * ds) + (1.0 - f) * np.exp(-bvals * d))
-            return pred - y
+        overlapping = bool(lo[1] < hi[0] and lo[0] < min(hi[0], hi[1]) and lo[1] < hi[1])
+        if overlapping:
+            lo_d, hi_d = float(lo[0]), float(min(hi[0], hi[1]))
+            lo_ds, hi_ds = float(lo[1]), float(hi[1])
+            lb = np.array([lo_d, 0.0, float(lo[2])], dtype=np.float64)
+            ub = np.array([hi_d, 1.0, float(hi[2])], dtype=np.float64)
+            x0_eff = (
+                np.array([x0[1], x0[0], 1.0 - x0[2]], dtype=np.float64)
+                if x0[0] > x0[1]
+                else np.asarray(x0, dtype=np.float64)
+            )
+            d0 = float(np.clip(x0_eff[0], lo_d, hi_d))
+            ds_lo0 = max(d0, lo_ds)
+            span0 = hi_ds - ds_lo0
+            u0 = float(np.clip((x0_eff[1] - ds_lo0) / span0, 0.0, 1.0)) if span0 > 0.0 else 0.0
+            f0 = float(np.clip(x0_eff[2], lb[2], ub[2]))
+            eps = np.minimum(1e-12, 0.25 * (ub - lb))
+            x0_opt = np.clip([d0, u0, f0], lb + eps, ub - eps)
+
+            def _unpack(p: np.ndarray) -> tuple[float, float, float]:
+                d_v = float(p[0])
+                ds_lo = max(d_v, lo_ds)
+                ds_v = min(ds_lo + float(p[1]) * (hi_ds - ds_lo), hi_ds)
+                return d_v, max(ds_v, d_v), float(p[2])
+
+            def residuals(p: np.ndarray) -> np.ndarray:
+                d, ds, f = _unpack(p)
+                pred = s0 * (f * np.exp(-bvals * ds) + (1.0 - f) * np.exp(-bvals * d))
+                return pred - y
+        else:
+            lb = lo
+            ub = hi
+            eps = np.minimum(1e-12, 0.25 * (ub - lb))
+            x0_opt = np.clip(x0, lb + eps, ub - eps)
+
+            def residuals(p: np.ndarray) -> np.ndarray:
+                d, ds, f = p[0], p[1], p[2]
+                pred = s0 * (f * np.exp(-bvals * ds) + (1.0 - f) * np.exp(-bvals * d))
+                return pred - y
 
         try:
             res = _scipy_least_squares(
                 residuals,
-                x0=np.clip(x0, lo + 1e-12, hi - 1e-12),
-                bounds=(lo, hi),
+                x0=x0_opt,
+                bounds=(lb, ub),
                 method="trf",
                 ftol=1e-8,
                 xtol=1e-8,
                 gtol=1e-8,
                 max_nfev=400,
             )
+            if overlapping:
+                d_f, ds_f, f_f = _unpack(res.x)
+                return np.array([d_f, ds_f, f_f], dtype=np.float64)
             return res.x.astype(np.float64)
         except Exception:
             return np.full(3, np.nan, dtype=np.float64)
 
     # Pure-NumPy projected Levenberg-Marquardt fallback
     x = np.clip(np.asarray(x0, dtype=np.float64), lo, hi)
+    if x[1] < x[0] and lo[0] <= hi[1]:
+        x[0] = min(x[0], hi[1])
+        x[1] = min(max(x[0], lo[1]), hi[1])
     lam = 1e-3
     eye3 = np.eye(3, dtype=np.float64)
     for _ in range(max_iter):
@@ -173,9 +214,10 @@ def _bounded_lm_3d(
             break
 
         x_new = np.clip(x + step, lo, hi)
-        # Enforce D_star >= D
-        if x_new[1] < x_new[0]:
-            x_new[1] = max(x_new[0], lo[1])
+        # Enforce D_star >= D while respecting upper bound on D_star
+        if x_new[1] < x_new[0] and lo[0] <= hi[1]:
+            x_new[0] = min(x_new[0], hi[1])
+            x_new[1] = min(max(x_new[0], lo[1]), hi[1])
 
         ed_n = np.exp(-bvals * x_new[0])
         eds_n = np.exp(-bvals * x_new[1])
@@ -604,6 +646,47 @@ def _fit_nlls_voxel_with_s0(
 
     denom0 = float(x0[2] * np.exp(-b_min * x0[1]) + (1.0 - x0[2]) * np.exp(-b_min * x0[0]))
     s0_init = float(np.clip(1.0 / max(denom0, 1e-6), 0.5, 50.0))
+    overlapping = bool(lo[1] < hi[0] and lo[0] < min(hi[0], hi[1]) and lo[1] < hi[1])
+    if overlapping:
+        lo_d, hi_d = float(lo[0]), float(min(hi[0], hi[1]))
+        lo_ds, hi_ds = float(lo[1]), float(hi[1])
+        lb4 = np.array([lo_d, 0.0, lo[2], 0.1], dtype=np.float64)
+        ub4 = np.array([hi_d, 1.0, hi[2], 1e4], dtype=np.float64)
+        x0_eff = (
+            np.array([x0[1], x0[0], 1.0 - x0[2]], dtype=np.float64)
+            if x0[0] > x0[1]
+            else x0
+        )
+        d0_4 = float(np.clip(x0_eff[0], lo_d, hi_d))
+        ds_lo0 = max(d0_4, lo_ds)
+        span0 = hi_ds - ds_lo0
+        u0_4 = float(np.clip((x0_eff[1] - ds_lo0) / span0, 0.0, 1.0)) if span0 > 0.0 else 0.0
+        f0_4 = float(np.clip(x0_eff[2], lb4[2], ub4[2]))
+        eps4 = np.minimum(1e-7, 0.25 * (ub4 - lb4))
+        p0_4 = np.clip([d0_4, u0_4, f0_4, s0_init], lb4 + eps4, ub4 - eps4)
+        x_scale = np.array([1e-3, 0.2, 0.2, max(s0_init, 1.0)], dtype=np.float64)
+
+        def _unpack4(p: np.ndarray) -> tuple[float, float, float, float]:
+            d_v = float(p[0])
+            ds_lo = max(d_v, lo_ds)
+            ds_v = max(min(ds_lo + float(p[1]) * (hi_ds - ds_lo), hi_ds), d_v)
+            return d_v, ds_v, float(p[2]), float(p[3])
+
+        def _resid(p: np.ndarray) -> np.ndarray:
+            d_v, ds_v, f_v, s0_v = _unpack4(p)
+            return s0_v * (f_v * np.exp(-b * ds_v) + (1.0 - f_v) * np.exp(-b * d_v)) - y
+
+        sol = least_squares(
+            _resid,
+            p0_4,
+            bounds=(lb4, ub4),
+            method="trf",
+            x_scale=x_scale,
+            max_nfev=1500,
+        )
+        d_f, ds_f, f_f, s0_f = _unpack4(sol.x)
+        return d_f, ds_f, f_f, float(s0 * s0_f)
+
     lb4 = np.array([lo[0], lo[1], lo[2], 0.1], dtype=np.float64)
     ub4 = np.array([hi[0], hi[1], hi[2], 1e4], dtype=np.float64)
     eps4 = np.minimum(1e-7, 0.25 * (ub4 - lb4))

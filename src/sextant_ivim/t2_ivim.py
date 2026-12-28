@@ -546,48 +546,110 @@ def _solve_t2_ivim_6d(
 ) -> tuple[np.ndarray, float, bool]:
     """Bounded 6-parameter NLLS solver with exact analytical Jacobian (TRF + pure-NumPy LM fallback)."""
     if _scipy_least_squares is not None:
+        overlapping = bool(lo6[1] < hi6[0] and lo6[0] < min(hi6[0], hi6[1]) and lo6[1] < hi6[1])
+        if overlapping:
+            lo_d, hi_d = float(lo6[0]), float(min(hi6[0], hi6[1]))
+            lo_ds, hi_ds = float(lo6[1]), float(hi6[1])
+            lb6 = np.array([lo_d, 0.0, lo6[2], lo6[3], lo6[4], lo6[5]], dtype=np.float64)
+            ub6 = np.array([hi_d, 1.0, hi6[2], hi6[3], hi6[4], hi6[5]], dtype=np.float64)
+            if x0_6[0] > x0_6[1]:
+                x0_eff = np.array(
+                    [x0_6[1], x0_6[0], 1.0 - x0_6[2], x0_6[4], x0_6[3], x0_6[5]],
+                    dtype=np.float64,
+                )
+            else:
+                x0_eff = np.asarray(x0_6, dtype=np.float64)
+            d0 = float(np.clip(x0_eff[0], lo_d, hi_d))
+            ds_lo0 = max(d0, lo_ds)
+            span0 = hi_ds - ds_lo0
+            u0 = float(np.clip((x0_eff[1] - ds_lo0) / span0, 0.0, 1.0)) if span0 > 0.0 else 0.0
+            x_opt0 = np.array([d0, u0, x0_eff[2], x0_eff[3], x0_eff[4], x0_eff[5]], dtype=np.float64)
+            eps6 = np.minimum(1e-12, 0.25 * (ub6 - lb6))
+            x_start = np.clip(x_opt0, lb6 + eps6, ub6 - eps6)
+            x_scale = [1e-3, 0.2, 0.2, 60.0, 60.0, 1.0]
 
-        def residuals(p: np.ndarray) -> np.ndarray:
-            d, ds, f_v, t2p, t2t, s0 = p[0], p[1], p[2], p[3], p[4], p[5]
-            ep = np.exp(-b_flat * ds - te_flat / t2p)
-            et = np.exp(-b_flat * d - te_flat / t2t)
-            return s0 * (f_v * ep + (1.0 - f_v) * et) - y_norm
+            def _unpack6(p: np.ndarray) -> np.ndarray:
+                d_v = float(p[0])
+                u_v = float(p[1])
+                ds_lo = max(d_v, lo_ds)
+                ds_v = max(min(ds_lo + u_v * (hi_ds - ds_lo), hi_ds), d_v)
+                return np.array([d_v, ds_v, p[2], p[3], p[4], p[5]], dtype=np.float64)
 
-        def jacobian(p: np.ndarray) -> np.ndarray:
-            d, ds, f_v, t2p, t2t, s0 = p[0], p[1], p[2], p[3], p[4], p[5]
-            ep = np.exp(-b_flat * ds - te_flat / t2p)
-            et = np.exp(-b_flat * d - te_flat / t2t)
-            J = np.empty((b_flat.size, 6), dtype=np.float64)
-            J[:, 0] = -b_flat * s0 * (1.0 - f_v) * et
-            J[:, 1] = -b_flat * s0 * f_v * ep
-            J[:, 2] = s0 * (ep - et)
-            J[:, 3] = s0 * f_v * ep * (te_flat / (t2p * t2p))
-            J[:, 4] = s0 * (1.0 - f_v) * et * (te_flat / (t2t * t2t))
-            J[:, 5] = f_v * ep + (1.0 - f_v) * et
-            return J
+            def residuals(p: np.ndarray) -> np.ndarray:
+                d, ds, f_v, t2p, t2t, s0 = _unpack6(p)
+                ep = np.exp(-b_flat * ds - te_flat / t2p)
+                et = np.exp(-b_flat * d - te_flat / t2t)
+                return s0 * (f_v * ep + (1.0 - f_v) * et) - y_norm
 
-        x_start = np.clip(x0_6, lo6 + 1e-12, hi6 - 1e-12)
+            def jacobian(p: np.ndarray) -> np.ndarray:
+                d, ds, f_v, t2p, t2t, s0 = _unpack6(p)
+                u_v = float(p[1])
+                ds_lo = max(d, lo_ds)
+                dds_dd = (1.0 - u_v) if d > lo_ds else 0.0
+                dds_du = hi_ds - ds_lo
+                ep = np.exp(-b_flat * ds - te_flat / t2p)
+                et = np.exp(-b_flat * d - te_flat / t2t)
+                j_d_orig = -b_flat * s0 * (1.0 - f_v) * et
+                j_ds_orig = -b_flat * s0 * f_v * ep
+                J = np.empty((b_flat.size, 6), dtype=np.float64)
+                J[:, 0] = j_d_orig + j_ds_orig * dds_dd
+                J[:, 1] = j_ds_orig * dds_du
+                J[:, 2] = s0 * (ep - et)
+                J[:, 3] = s0 * f_v * ep * (te_flat / (t2p * t2p))
+                J[:, 4] = s0 * (1.0 - f_v) * et * (te_flat / (t2t * t2t))
+                J[:, 5] = f_v * ep + (1.0 - f_v) * et
+                return J
+        else:
+            lb6 = lo6
+            ub6 = hi6
+            eps6 = np.minimum(1e-12, 0.25 * (ub6 - lb6))
+            x_start = np.clip(x0_6, lb6 + eps6, ub6 - eps6)
+            x_scale = [1e-3, 2e-2, 0.2, 60.0, 60.0, 1.0]
+
+            def residuals(p: np.ndarray) -> np.ndarray:
+                d, ds, f_v, t2p, t2t, s0 = p[0], p[1], p[2], p[3], p[4], p[5]
+                ep = np.exp(-b_flat * ds - te_flat / t2p)
+                et = np.exp(-b_flat * d - te_flat / t2t)
+                return s0 * (f_v * ep + (1.0 - f_v) * et) - y_norm
+
+            def jacobian(p: np.ndarray) -> np.ndarray:
+                d, ds, f_v, t2p, t2t, s0 = p[0], p[1], p[2], p[3], p[4], p[5]
+                ep = np.exp(-b_flat * ds - te_flat / t2p)
+                et = np.exp(-b_flat * d - te_flat / t2t)
+                J = np.empty((b_flat.size, 6), dtype=np.float64)
+                J[:, 0] = -b_flat * s0 * (1.0 - f_v) * et
+                J[:, 1] = -b_flat * s0 * f_v * ep
+                J[:, 2] = s0 * (ep - et)
+                J[:, 3] = s0 * f_v * ep * (te_flat / (t2p * t2p))
+                J[:, 4] = s0 * (1.0 - f_v) * et * (te_flat / (t2t * t2t))
+                J[:, 5] = f_v * ep + (1.0 - f_v) * et
+                return J
+
         try:
             res = _scipy_least_squares(
                 residuals,
                 x0=x_start,
                 jac=jacobian,
-                bounds=(lo6, hi6),
+                bounds=(lb6, ub6),
                 method="trf",
-                x_scale=[1e-3, 2e-2, 0.2, 60.0, 60.0, 1.0],
+                x_scale=x_scale,
                 ftol=1e-10,
                 xtol=1e-10,
                 gtol=1e-10,
                 max_nfev=max_nfev,
             )
             r_final = res.fun
-            return res.x.astype(np.float64), float(np.dot(r_final, r_final)), bool(res.status > 0)
+            x_final = _unpack6(res.x) if overlapping else res.x.astype(np.float64)
+            return x_final, float(np.dot(r_final, r_final)), bool(res.status > 0)
         except Exception:
             pass
 
     # Pure-NumPy scaled projected Levenberg-Marquardt fallback
     scales = np.array([1e-3, 2e-2, 0.2, 60.0, 60.0, 1.0], dtype=np.float64)
     x = np.clip(np.asarray(x0_6, dtype=np.float64), lo6, hi6)
+    if x[1] < x[0] and lo6[0] <= hi6[1]:
+        x[0] = min(x[0], hi6[1])
+        x[1] = min(max(x[0], lo6[1]), hi6[1])
     lam = 1e-3
     eye6 = np.eye(6, dtype=np.float64)
     converged = False
@@ -617,7 +679,8 @@ def _solve_t2_ivim_6d(
         except np.linalg.LinAlgError:
             break
         x_new = np.clip(x + step_s * scales, lo6, hi6)
-        if x_new[1] < x_new[0]:
+        if x_new[1] < x_new[0] and lo6[0] <= hi6[1]:
+            x_new[0] = min(x_new[0], hi6[1])
             x_new[1] = min(max(x_new[0], lo6[1]), hi6[1])
         ep_n = np.exp(-b_flat * x_new[1] - te_flat / x_new[3])
         et_n = np.exp(-b_flat * x_new[0] - te_flat / x_new[4])
@@ -705,22 +768,6 @@ def fit_t2_ivim_voxel(
             hi6=hi6,
             max_nfev=max_nfev,
         )
-
-        # Enforce strict compartment ordering D <= D_star
-        if x_est[0] > x_est[1]:
-            lo6_ord = lo6.copy()
-            lo6_ord[1] = min(max(lo6[1], x_est[0] + 1e-6), hi6[1] - 1e-7)
-            x_re = x_est.copy()
-            x_re[1] = max(x_re[1], lo6_ord[1] + 1e-7)
-            x_est, rss_n, ok = _solve_t2_ivim_6d(
-                b_flat=b_flat,
-                te_flat=te_flat,
-                y_norm=y_norm,
-                x0_6=x_re,
-                lo6=lo6_ord,
-                hi6=hi6,
-                max_nfev=max_nfev,
-            )
 
         if rss_n < best_rss_norm:
             best_rss_norm = rss_n

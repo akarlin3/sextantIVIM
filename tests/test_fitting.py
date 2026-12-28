@@ -159,3 +159,30 @@ def test_fit_ivim_and_volume_recover_s0_when_bmin_positive(method: str):
     assert np.allclose(res_vol.S0, 1000.0, rtol=0.02)
 
 
+def test_nlls_enforces_d_star_ge_d_on_overlapping_bounds():
+    """Verify issue #2: 1D NLLS never returns compartment label-switched D > D_star."""
+    from sextant_ivim import ivim_forward_model
+    from sextant_ivim.fitting import _bounded_lm_3d, fit_nlls_voxel
+
+    b = np.array([0.0, 10.0, 20.0, 40.0, 80.0, 150.0, 250.0, 400.0, 600.0, 800.0], dtype=np.float64)
+    lo = np.array([1e-4, 3e-3, 0.0], dtype=np.float64)
+    hi = np.array([5e-3, 0.15, 0.99], dtype=np.float64)
+    sig_inv = ivim_forward_model(b, D=0.0045, D_star=0.0032, f=0.45, S0=1.0)
+    est = _bounded_lm_3d(b, sig_inv, x0=np.array([0.0045, 0.0032, 0.45]), lo=lo, hi=hi, s0=1.0)
+    assert est[1] >= est[0]
+    assert np.allclose(ivim_forward_model(b, est[0], est[1], est[2], 1.0), sig_inv, atol=1e-4)
+
+    rng = np.random.default_rng(42)
+    clean = ivim_forward_model(b, D=0.0042, D_star=0.005, f=0.35, S0=1.0)
+    for _ in range(50):
+        noisy = np.clip(clean + rng.normal(0.0, 0.02, size=b.size), 1e-6, None)
+        d_hat, ds_hat, _ = fit_nlls_voxel(b, noisy)
+        assert ds_hat >= d_hat
+
+    # Also verify b_min > 0 4D TRF path
+    b_pos = b[1:]
+    clean_pos = ivim_forward_model(b_pos, D=0.0045, D_star=0.005, f=0.35, S0=500.0)
+    for _ in range(25):
+        noisy_pos = np.clip(clean_pos + rng.normal(0.0, 10.0, size=b_pos.size), 1e-6, None)
+        d_hat, ds_hat, _ = fit_nlls_voxel(b_pos, noisy_pos)
+        assert ds_hat >= d_hat

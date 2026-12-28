@@ -557,3 +557,18 @@ def test_fit_volume_zero_voxels_validation_and_square_5d_grid(tmp_path: Path) ->
     assert out_5d["summary"]["n_voxels_fitted"] == 2
 
 
+def test_t2_ivim_enforces_d_star_ge_d_on_overlapping_bounds():
+    """Verify issue #2: 2D T2-IVIM never returns compartment label-switched D > D_star."""
+    b = np.array([0.0, 20.0, 50.0, 150.0, 400.0, 800.0], dtype=np.float64)
+    te = np.array([25.0, 45.0, 70.0, 95.0], dtype=np.float64)
+    sig = t2_ivim_forward_model(b, te, 0.0048, 0.0050, 0.35, 45.0, 95.0, S0=100.0, grid=True)
+    res = fit_t2_ivim(
+        sig,
+        b,
+        te,
+        bounds={"D": (1e-4, 5e-3), "D_star": (3e-3, 3.5e-3)},
+        grid=True,
+    )
+    assert res.D_star >= res.D
+    assert res.D <= 3.5e-3 + 1e-12
+    assert res.D_star <= 3.5e-3 + 1e-12
