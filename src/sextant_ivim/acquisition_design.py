@@ -112,11 +112,14 @@ def build_calibration_nex_weights(bvalues: np.ndarray | Sequence[float]) -> np.n
 
 def _conformal_quantile_1d(scores: np.ndarray, alpha: float) -> float:
     s = np.asarray(scores, dtype=np.float64).ravel()
+    s = s[~np.isnan(s)]
     n = s.size
     if n == 0:
-        return 0.0
+        return float("inf")
     rank = int(np.ceil((n + 1) * (1.0 - float(alpha))))
-    rank = min(max(rank, 1), n)
+    if rank > n:
+        return float("inf")
+    rank = max(rank, 1)
     return float(np.partition(s, rank - 1)[rank - 1])
 
 
@@ -138,11 +141,15 @@ def _simulate_nex_signals(
 
 def _observable_curvature_strata(signals: np.ndarray, b: np.ndarray, n_strata: int = 3) -> np.ndarray:
     """Partition voxels into observable low-b curvature strata for regime-aware Mondrian calibration."""
-    s0 = np.maximum(signals[:, 0], 1e-6)
-    low_mask = (b >= 10.0) & (b <= 80.0)
-    high_mask = b >= 200.0
+    b_arr = np.asarray(b, dtype=np.float64)
+    b0_mask = np.isclose(b_arr, np.min(b_arr), atol=1e-6)
+    s0 = np.maximum(np.mean(signals[:, b0_mask], axis=1), 1e-6)
+    low_mask = (b_arr >= 10.0) & (b_arr <= 80.0)
+    high_mask = b_arr >= 200.0
     if not np.any(low_mask) or not np.any(high_mask):
-        score = signals[:, min(1, b.size - 1)] / s0
+        non_b0 = np.nonzero(~b0_mask)[0]
+        idx = int(non_b0[np.argmin(b_arr[non_b0])]) if non_b0.size > 0 else 0
+        score = signals[:, idx] / s0
     else:
         s_low = np.mean(signals[:, low_mask], axis=1) / s0
         s_high = np.mean(signals[:, high_mask], axis=1) / s0
@@ -192,6 +199,12 @@ def evaluate_calibration_aware_scheme(
         raise ValueError(f"`snr` must be positive and finite; got {snr!r}.")
     if not (0.0 < float(alpha) < 1.0):
         raise ValueError(f"`alpha` must lie in (0, 1); got {alpha!r}.")
+    n_cal_int = int(n_cal)
+    n_test_int = int(n_test)
+    if n_cal_int < 1 or n_test_int < 3:
+        raise ValueError(
+            f"`n_cal` must be >= 1 and `n_test` must be >= 3; got n_cal={n_cal!r}, n_test={n_test!r}."
+        )
 
     b = (
         DEFAULT_PHANTOM_BVALS.copy()

@@ -114,3 +114,56 @@ def test_misspecification_marginal_vs_conditional_aliasing(
     p_json = json.loads(capsys.readouterr().out)
     assert p_json["marginal_preserved"] is True
     assert p_json["conditional_aliasing_detected"] is True
+
+
+def test_acquisition_and_misspec_issue7_invariants():
+    """Verify issue #7: inf quantiles for rank > n, unsorted b-value strata, and n_cal/n_test checks."""
+    from sextant_ivim.acquisition_design import (
+        _conformal_quantile_1d,
+        _observable_curvature_strata,
+    )
+    from sextant_ivim.fitting import DEFAULT_BVALS
+    from sextant_ivim.phantom import ivim_forward_model
+    from sextant_ivim.misspecification_probe import (
+        _conformal_quantile,
+        _evaluate_conditional_d_coverage,
+    )
+
+    scores = np.arange(1.0, 9.0)
+    assert np.isinf(_conformal_quantile_1d(scores, 0.10))
+    assert np.isinf(_conformal_quantile(scores, 0.10))
+    assert np.isinf(_conformal_quantile_1d(np.array([], dtype=np.float64), 0.10))
+    assert np.isinf(_conformal_quantile(np.array([], dtype=np.float64), 0.10))
+    assert _conformal_quantile_1d(np.arange(1.0, 10.0), 0.10) == pytest.approx(9.0)
+    assert _conformal_quantile(np.arange(1.0, 10.0), 0.10) == pytest.approx(9.0)
+
+    b_sorted = np.asarray(DEFAULT_BVALS, dtype=np.float64)
+    sig_sorted = ivim_forward_model(b_sorted, np.array([1.0e-3]), np.array([30.0e-3]), np.array([0.2]))
+    rev_strata = _observable_curvature_strata(sig_sorted[:, ::-1], b_sorted[::-1])
+    sort_strata = _observable_curvature_strata(sig_sorted, b_sorted)
+    np.testing.assert_allclose(rev_strata, sort_strata, atol=1e-12)
+
+    with pytest.raises(ValueError, match="n_cal"):
+        evaluate_calibration_aware_scheme("osipi", n_cal=0, n_test=10)
+    with pytest.raises(ValueError, match="n_test"):
+        evaluate_calibration_aware_scheme("osipi", n_cal=10, n_test=2)
+    with pytest.raises(ValueError, match="n_cal"):
+        probe_d_misspecification_aliasing("osipi", n_cal=0, n_test=10)
+    with pytest.raises(ValueError, match="n_test"):
+        probe_d_misspecification_aliasing("osipi", n_cal=10, n_test=2)
+
+    # Small valid n_cal/n_test and tied f_te must stay finite rather than emitting NaN
+    rep_small = probe_d_misspecification_aliasing("osipi", n_cal=4, n_test=3, seed=7)
+    assert np.isfinite(rep_small.marginal_d_coverage)
+    assert np.isfinite(rep_small.mid_f_d_coverage)
+    sig_tied = np.repeat(sig_sorted, 4, axis=0)
+    vals = _evaluate_conditional_d_coverage(
+        b_sorted,
+        sig_tied,
+        sig_tied,
+        np.full(4, 1.0e-3),
+        np.full(4, 1.0e-3),
+        np.full(4, 0.2),
+        alpha=0.10,
+    )
+    assert all(np.isfinite(v) for v in vals)
