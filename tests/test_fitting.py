@@ -186,3 +186,25 @@ def test_nlls_enforces_d_star_ge_d_on_overlapping_bounds():
         noisy_pos = np.clip(clean_pos + rng.normal(0.0, 10.0, size=b_pos.size), 1e-6, None)
         d_hat, ds_hat, _ = fit_nlls_voxel(b_pos, noisy_pos)
         assert ds_hat >= d_hat
+
+
+def test_result_containers_mapping_items_and_values():
+    """Verify issue #11: IVIMFitResult and SyntheticPhantom .items()/.values() use string keys."""
+    phantom = generate_synthetic_phantom(n_voxels=3, seed=7)
+    p_items = dict(phantom.items())
+    assert list(p_items.keys()) == phantom.keys()
+    assert len(phantom.values()) == len(phantom.keys())
+    for k, v in zip(phantom.keys(), phantom.values()):
+        assert np.array_equal(v, phantom[k]) if isinstance(v, np.ndarray) else v == phantom[k]
+    bvals, sig = phantom
+    assert np.array_equal(bvals, phantom.bvals)
+    assert np.array_equal(sig, phantom.signal)
+
+    fit_res = fit_ivim(phantom.bvals, phantom.signal[0])
+    f_items = dict(fit_res.items())
+    assert list(f_items.keys()) == fit_res.keys()
+    assert len(fit_res.values()) == len(fit_res.keys())
+    for k, v in zip(fit_res.keys(), fit_res.values()):
+        assert np.array_equal(v, fit_res[k]) if isinstance(v, np.ndarray) else v == fit_res[k]
+    d_val, ds_val, f_val = fit_res
+    assert (d_val, ds_val, f_val) == (fit_res.D, fit_res.D_star, fit_res.f)
