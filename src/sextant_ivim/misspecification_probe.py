@@ -96,8 +96,14 @@ class MisspecificationProbeReport(Mapping[str, Any]):
 
 def _conformal_quantile(scores: np.ndarray, alpha: float) -> float:
     s = np.asarray(scores, dtype=np.float64).ravel()
+    s = s[~np.isnan(s)]
     n = s.size
-    rank = min(max(int(np.ceil((n + 1) * (1.0 - float(alpha)))), 1), n)
+    if n == 0:
+        return float("inf")
+    rank = int(np.ceil((n + 1) * (1.0 - float(alpha))))
+    if rank > n:
+        return float("inf")
+    rank = max(rank, 1)
     return float(np.partition(s, rank - 1)[rank - 1])
 
 
@@ -157,17 +163,18 @@ def _evaluate_conditional_d_coverage(
     hi = d_hat_te + q_d
     covered = (d_te >= lo) & (d_te <= hi)
     marg_cov = float(np.mean(covered))
+    marg_bias = float(np.mean(d_hat_te - d_te))
 
     edges = np.quantile(f_te, [1.0 / 3.0, 2.0 / 3.0])
     low_m = f_te <= edges[0]
     mid_m = (f_te > edges[0]) & (f_te <= edges[1])
     high_m = f_te > edges[1]
 
-    cov_low = float(np.mean(covered[low_m]))
-    cov_mid = float(np.mean(covered[mid_m]))
-    cov_high = float(np.mean(covered[high_m]))
-    bias_low = float(np.mean(d_hat_te[low_m] - d_te[low_m]))
-    bias_high = float(np.mean(d_hat_te[high_m] - d_te[high_m]))
+    cov_low = float(np.mean(covered[low_m])) if np.any(low_m) else marg_cov
+    cov_mid = float(np.mean(covered[mid_m])) if np.any(mid_m) else marg_cov
+    cov_high = float(np.mean(covered[high_m])) if np.any(high_m) else marg_cov
+    bias_low = float(np.mean(d_hat_te[low_m] - d_te[low_m])) if np.any(low_m) else marg_bias
+    bias_high = float(np.mean(d_hat_te[high_m] - d_te[high_m])) if np.any(high_m) else marg_bias
     return marg_cov, cov_low, cov_mid, cov_high, bias_low, bias_high
 
 
@@ -188,6 +195,12 @@ def probe_d_misspecification_aliasing(
         raise ValueError(f"`snr` must be positive and finite; got {snr!r}.")
     if not (0.0 < float(alpha) < 1.0):
         raise ValueError(f"`alpha` must lie in (0, 1); got {alpha!r}.")
+    n_cal_int = int(n_cal)
+    n_test_int = int(n_test)
+    if n_cal_int < 1 or n_test_int < 3:
+        raise ValueError(
+            f"`n_cal` must be >= 1 and `n_test` must be >= 3; got n_cal={n_cal!r}, n_test={n_test!r}."
+        )
 
     b = (
         DEFAULT_PHANTOM_BVALS.copy()
