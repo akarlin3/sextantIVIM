@@ -122,7 +122,8 @@ def test_acquisition_and_misspec_issue7_invariants():
         _conformal_quantile_1d,
         _observable_curvature_strata,
     )
-    from sextant_ivim.fitting import DEFAULT_BVALS, ivim_forward_model
+    from sextant_ivim.fitting import DEFAULT_BVALS
+    from sextant_ivim.phantom import ivim_forward_model
     from sextant_ivim.misspecification_probe import (
         _conformal_quantile,
         _evaluate_conditional_d_coverage,
