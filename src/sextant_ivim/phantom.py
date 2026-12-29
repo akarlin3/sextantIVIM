@@ -163,6 +163,12 @@ class SyntheticPhantom(Mapping[str, Any]):
             "noise_type",
         ]
 
+    def items(self) -> list[tuple[str, Any]]:  # type: ignore[override]
+        return [(k, self[k]) for k in self.keys()]
+
+    def values(self) -> list[Any]:  # type: ignore[override]
+        return [self[k] for k in self.keys()]
+
     def __getitem__(self, key: str | int) -> Any:
         if isinstance(key, int):
             pair = (self.bvals, self.signal)
