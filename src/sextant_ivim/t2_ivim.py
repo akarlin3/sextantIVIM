@@ -564,7 +564,10 @@ def _solve_t2_ivim_6d(
             span0 = hi_ds - ds_lo0
             u0 = float(np.clip((x0_eff[1] - ds_lo0) / span0, 0.0, 1.0)) if span0 > 0.0 else 0.0
             x_opt0 = np.array([d0, u0, x0_eff[2], x0_eff[3], x0_eff[4], x0_eff[5]], dtype=np.float64)
-            eps6 = np.minimum(1e-12, 0.25 * (ub6 - lb6))
+            eps6 = np.minimum(
+                1e-12 * np.maximum(np.maximum(np.abs(lb6), np.abs(ub6)), 1.0),
+                0.25 * (ub6 - lb6),
+            )
             x_start = np.clip(x_opt0, lb6 + eps6, ub6 - eps6)
             x_scale = [1e-3, 0.2, 0.2, 60.0, 60.0, 1.0]
 
@@ -602,7 +605,10 @@ def _solve_t2_ivim_6d(
         else:
             lb6 = lo6
             ub6 = hi6
-            eps6 = np.minimum(1e-12, 0.25 * (ub6 - lb6))
+            eps6 = np.minimum(
+                1e-12 * np.maximum(np.maximum(np.abs(lb6), np.abs(ub6)), 1.0),
+                0.25 * (ub6 - lb6),
+            )
             x_start = np.clip(x0_6, lb6 + eps6, ub6 - eps6)
             x_scale = [1e-3, 2e-2, 0.2, 60.0, 60.0, 1.0]
 
@@ -715,6 +721,10 @@ def fit_t2_ivim_voxel(
     n_starts: int = 3,
 ) -> tuple[np.ndarray, float, bool]:
     """Fit a single voxel's 2D ``(b, TE)`` signal, returning ``([D, D_star, f, T2_p, T2_t, S0], rss, success)``."""
+    if int(n_starts) < 1:
+        raise ValueError(f"`n_starts` must be >= 1; got {n_starts}.")
+    if int(max_nfev) < 1:
+        raise ValueError(f"`max_nfev` must be >= 1; got {max_nfev}.")
     if not np.all(np.isfinite(signal_flat)) or np.all(signal_flat <= 0.0):
         return np.full(6, np.nan, dtype=np.float64), float("nan"), False
 
@@ -735,12 +745,13 @@ def fit_t2_ivim_voxel(
 
     # Pick diverse top starts: best overall + best opposite T2_p/T2_t ordering
     chosen: list[np.ndarray] = [ranked_cands[0]]
-    first_short = ranked_cands[0, 3] <= ranked_cands[0, 4]
-    for cand in ranked_cands[1:]:
-        is_short = cand[3] <= cand[4]
-        if is_short != first_short:
-            chosen.append(cand)
-            break
+    if n_starts > 1:
+        first_short = ranked_cands[0, 3] <= ranked_cands[0, 4]
+        for cand in ranked_cands[1:]:
+            is_short = cand[3] <= cand[4]
+            if is_short != first_short:
+                chosen.append(cand)
+                break
     for cand in ranked_cands[1:]:
         if len(chosen) >= n_starts:
             break
@@ -858,6 +869,11 @@ def fit_t2_ivim(
     if te_values is None:
         raise TypeError("fit_t2_ivim() missing required argument: 'te_values'.")
 
+    if int(n_starts) < 1:
+        raise ValueError(f"`n_starts` must be >= 1; got {n_starts}.")
+    if int(max_nfev) < 1:
+        raise ValueError(f"`max_nfev` must be >= 1; got {max_nfev}.")
+
     sig_arr = np.asarray(signals, dtype=np.float64)
     if sig_arr.ndim == 0:
         raise ValueError("`signals` must be at least 1D.")
@@ -933,7 +949,16 @@ def fit_t2_ivim(
             )
 
     if single_voxel:
-        if mask is not None and not bool(np.asarray(mask).item()):
+        mask_excluded = False
+        if mask is not None:
+            m_arr = np.asarray(mask)
+            if m_arr.size != 1:
+                raise ValueError(
+                    f"Single-voxel `mask` must contain exactly 1 element; got shape {m_arr.shape}."
+                )
+            m_val = float(m_arr.item())
+            mask_excluded = not (np.isfinite(m_val) and m_val > 0.0)
+        if mask_excluded:
             nan_v = float("nan")
             r_params_s: dict[str, np.ndarray | bool] = {k: False for k in PARAM_NAMES_5}
             return T2IVIMFitResult(
