@@ -572,3 +572,41 @@ def test_t2_ivim_enforces_d_star_ge_d_on_overlapping_bounds():
     assert res.D_star >= res.D
     assert res.D <= 3.5e-3 + 1e-12
     assert res.D_star <= 3.5e-3 + 1e-12
+
+
+def test_fit_t2_ivim_n_starts_max_nfev_and_single_voxel_mask(monkeypatch: pytest.MonkeyPatch):
+    """Verify issue #13: n_starts=1 runs 1 start, invalid args raise, and NaN/-1 masks exclude voxel."""
+    from sextant_ivim.t2_ivim import DEFAULT_T2_IVIM_BVALS, DEFAULT_T2_IVIM_TES
+
+    sig = t2_ivim_forward_model(
+        DEFAULT_T2_IVIM_BVALS,
+        DEFAULT_T2_IVIM_TES,
+        0.001,
+        0.025,
+        0.15,
+        45.0,
+        95.0,
+        grid=True,
+    )
+    calls = 0
+    orig_solver = t2_ivim_mod._solve_t2_ivim_6d
+
+    def _counting_solver(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return orig_solver(*args, **kwargs)
+
+    monkeypatch.setattr(t2_ivim_mod, "_solve_t2_ivim_6d", _counting_solver)
+    fit_t2_ivim(sig, DEFAULT_T2_IVIM_BVALS, DEFAULT_T2_IVIM_TES, n_starts=1, grid=True)
+    assert calls == 1
+
+    with pytest.raises(ValueError, match="n_starts"):
+        fit_t2_ivim(sig, DEFAULT_T2_IVIM_BVALS, DEFAULT_T2_IVIM_TES, n_starts=0, grid=True)
+    with pytest.raises(ValueError, match="max_nfev"):
+        fit_t2_ivim(sig, DEFAULT_T2_IVIM_BVALS, DEFAULT_T2_IVIM_TES, max_nfev=0, grid=True)
+
+    for bad_mask in (np.nan, -1.0, 0, False, np.inf):
+        masked = fit_t2_ivim(sig, DEFAULT_T2_IVIM_BVALS, DEFAULT_T2_IVIM_TES, mask=bad_mask, grid=True)
+        assert masked.success is False
+        assert np.isnan(masked.D)
+
